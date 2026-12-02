@@ -169,6 +169,8 @@ struct Inner {
     computed: Vec<(ComputedTag, Result<Expr, String>)>,
     /// Append-only event log file (None = disabled).
     log_file: Option<std::fs::File>,
+    /// Состояние гистерезиса/выдержки аварий на каждую строку (poll, addr).
+    alarm_gates: HashMap<(u32, u16), crate::alarm::AlarmGate>,
 }
 
 pub struct Engine {
@@ -274,6 +276,7 @@ impl Engine {
             running: true,
             computed,
             log_file,
+            alarm_gates: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -598,7 +601,42 @@ fn level_style(level: &str) -> (Option<String>, Option<String>, bool) {
     }
 }
 
-fn build_rows(poll: &Poll, regs: &[u16], rules: &[Rule], quality: &str) -> Vec<RowView> {
+/// Уровни аварий по уставкам с гистерезисом и выдержкой.
+/// Возвращает addr → (подтверждённый уровень, сообщение). Мутирует гейты.
+fn alarm_levels(
+    poll: &Poll,
+    regs: &[u16],
+    gates: &mut HashMap<(u32, u16), crate::alarm::AlarmGate>,
+) -> HashMap<u16, (String, String)> {
+    let mut out = HashMap::new();
+    let values = decode(regs, poll.fmt);
+    for (i, addr) in poll.row_addrs().iter().enumerate() {
+        let Some(spec) = poll.alarm_of(*addr) else { continue };
+        let value = values.get(i).copied().unwrap_or(0.0);
+        let scaled = value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
+        let gate = gates.entry((poll.id, *addr)).or_insert_with(crate::alarm::AlarmGate::new);
+        let cur = gate.level().to_string();
+        let (raw_level, raw_msg) = spec.check_hysteretic(scaled, &cur, spec.hysteresis);
+        let confirmed = gate.step(&raw_level, now_ms() as u64, spec.dwell_ms).to_string();
+        let msg = if confirmed == "ok" {
+            String::new()
+        } else if confirmed == raw_level {
+            raw_msg
+        } else {
+            spec.message_for(&confirmed)
+        };
+        out.insert(*addr, (confirmed, msg));
+    }
+    out
+}
+
+fn build_rows(
+    poll: &Poll,
+    regs: &[u16],
+    rules: &[Rule],
+    quality: &str,
+    levels: &HashMap<u16, (String, String)>,
+) -> Vec<RowView> {
     let step = poll.regs_per_value();
     let values = decode(regs, poll.fmt);
     let addrs = poll.row_addrs();
@@ -625,9 +663,9 @@ fn build_rows(poll: &Poll, regs: &[u16], rules: &[Rule], quality: &str) -> Vec<R
         let scaled =
             value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
 
-        let (mut level, mut msg) = poll
-            .alarm_of(*addr)
-            .map(|a| a.check(scaled))
+        let (mut level, mut msg) = levels
+            .get(addr)
+            .cloned()
             .unwrap_or_else(|| ("ok".into(), String::new()));
 
         let (mut fg, mut bg, mut blink) = level_style(&level);
@@ -856,8 +894,9 @@ fn conn_loop(
                 Ok(regs) => {
                     let dt = t0.elapsed().as_secs_f64() * 1000.0;
                     let rows = {
-                        let g = inner.lock().unwrap();
-                        build_rows(poll, &regs, &g.rules, "good")
+                        let mut g = inner.lock().unwrap();
+                        let lv = alarm_levels(poll, &regs, &mut g.alarm_gates);
+                        build_rows(poll, &regs, &g.rules, "good", &lv)
                     };
                     let n = rows.len();
                     let ts = now_ms();
