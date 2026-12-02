@@ -11,7 +11,14 @@ and commit dates — nothing is back-filled from memory.
 
 ## [Unreleased]
 
-Nothing since v1.8.0 — `HEAD` is the v1.8.0 tag.
+### Added
+
+- **Reconnect backoff and a fast read retry**: a dead device used to be re-opened on a
+  fixed 800 ms timer forever; the wait is now exponential (200 ms → 5 s ceiling) with
+  ±20 % jitter, so a mass network recovery does not hammer every slave at once, and a
+  single timeout no longer drops the link — one immediate re-read is tried first and
+  counted in `ConnStats::retries`. Pure logic lives in `mb-engine::backoff` with three
+  unit tests (growth/cap, reset, jitter bounds).
 
 ## [1.8.0] — 2026-11-24
 
