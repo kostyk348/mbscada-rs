@@ -8,6 +8,7 @@
 //! * [`engine`] — the multi-poll engine producing snapshots for the UI.
 
 pub mod backoff;
+pub mod alarm;
 pub mod coalesce;
 pub mod engine;
 pub mod export;

@@ -19,6 +19,14 @@ and commit dates — nothing is back-filled from memory.
   single timeout no longer drops the link — one immediate re-read is tried first and
   counted in `ConnStats::retries`. Pure logic lives in `mb-engine::backoff` with three
   unit tests (growth/cap, reset, jitter bounds).
+- **Alarm hysteresis and dwell time** (`AlarmSpec::hysteresis`, `AlarmSpec::dwell_ms`):
+  a value that wobbles around a setpoint no longer flaps the alarm — release needs the
+  value to leave the threshold by the dead band, and a new level must hold for the dwell
+  time before it is confirmed. Critical levels (`hihi`/`lolo`) still fire immediately so a
+  protective trip is never delayed. Both fields are optional and default to 0, so old
+  projects behave exactly as before. Verified by five unit tests in the new
+  `mb-engine::alarm` module (flapping suppression, release below the dead band, `hihi`
+  priority, short-spike rejection, critical pass-through).
 
 ## [1.8.0] — 2026-11-24
 
