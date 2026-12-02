@@ -7,6 +7,7 @@
 //! * [`rules`] — extra styling rules (colour, blink, severity).
 //! * [`engine`] — the multi-poll engine producing snapshots for the UI.
 
+pub mod backoff;
 pub mod alarm;
 pub mod coalesce;
 pub mod engine;

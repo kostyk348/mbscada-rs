@@ -35,6 +35,9 @@ pub struct ConnStats {
     pub reconnects: u64,
     /// Epoch ms of the last successful exchange (0 = never).
     pub last_ok_ts: u128,
+    /// Быстрые повторы запроса, спасшие обмен без разрыва соединения.
+    #[serde(default)]
+    pub retries: u64,
 }
 
 /// Per-poll diagnostics (success/error counters).
@@ -769,6 +772,8 @@ fn conn_loop(
     let mut opens: u64 = 0; // successful transport opens (reconnect diagnostics)
     let mut pending: Vec<Command> = Vec::new(); // writes waiting for the link
     let mut last_open_err: Option<Instant> = None;
+    // Экспоненциальный backoff переоткрытия: 200 мс → потолок 5 с, ±20 % джиттера.
+    let mut backoff = crate::backoff::Backoff::default();
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -830,6 +835,7 @@ fn conn_loop(
                 Ok(t) => {
                     tr = Some(t);
                     opens += 1;
+                    backoff.reset();
                     update_stats(&inner, &conn_id, |s| {
                         s.online = true;
                         s.last_error.clear();
@@ -862,12 +868,10 @@ fn conn_loop(
                         push_log(&inner, &conn.name, "ERR", e.to_string(), false);
                         last_open_err = Some(Instant::now());
                     }
-                    // Write-only pending work retries faster than scans.
-                    thread::sleep(Duration::from_millis(if polls.is_empty() {
-                        200
-                    } else {
-                        800
-                    }));
+                    // Пауза растёт экспоненциально: мёртвое устройство не долбим
+                    // раз в 800 мс вечно, а массовое восстановление сети разводим
+                    // джиттером. Write-only очередь ждёт своей попытки.
+                    thread::sleep(backoff.next_delay());
                     continue;
                 }
             }
@@ -890,7 +894,17 @@ fn conn_loop(
             next_due.insert(poll.id, now + Duration::from_millis(poll.scan_ms.max(20)));
             did = true;
             let t0 = Instant::now();
-            match read_poll(tr.as_mut().unwrap(), poll) {
+            let mut attempt = read_poll(tr.as_mut().unwrap(), poll);
+            if attempt.is_err() {
+                // Один быстрый повтор: одиночный таймаут на помехе/загрузке сети
+                // не должен рвать соединение и обнулять качество всех строк.
+                std::thread::sleep(Duration::from_millis(30));
+                if let Ok(regs) = read_poll(tr.as_mut().unwrap(), poll) {
+                    update_stats(&inner, &conn_id, |s| s.retries += 1);
+                    attempt = Ok(regs);
+                }
+            }
+            match attempt {
                 Ok(regs) => {
                     let dt = t0.elapsed().as_secs_f64() * 1000.0;
                     let rows = {
@@ -920,6 +934,7 @@ fn conn_loop(
                             s.last_ok_ts = ts;
                         }
                     }
+                    backoff.reset();
                     push_log(
                         &inner,
                         &polls_conn_name(&inner, &conn_id),

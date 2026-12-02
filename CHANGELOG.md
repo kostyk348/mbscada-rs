@@ -13,6 +13,12 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **Reconnect backoff and a fast read retry**: a dead device used to be re-opened on a
+  fixed 800 ms timer forever; the wait is now exponential (200 ms → 5 s ceiling) with
+  ±20 % jitter, so a mass network recovery does not hammer every slave at once, and a
+  single timeout no longer drops the link — one immediate re-read is tried first and
+  counted in `ConnStats::retries`. Pure logic lives in `mb-engine::backoff` with three
+  unit tests (growth/cap, reset, jitter bounds).
 - **Alarm hysteresis and dwell time** (`AlarmSpec::hysteresis`, `AlarmSpec::dwell_ms`):
   a value that wobbles around a setpoint no longer flaps the alarm — release needs the
   value to leave the threshold by the dead band, and a new level must hold for the dwell
