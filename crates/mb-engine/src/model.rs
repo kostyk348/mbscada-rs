@@ -110,6 +110,12 @@ pub struct AlarmSpec {
     pub msg_lo: String,
     #[serde(default)]
     pub msg_lolo: String,
+    /// Мёртвая зона отпускания аварии (в единицах значения). 0 — без гистерезиса.
+    #[serde(default)]
+    pub hysteresis: f64,
+    /// Выдержка подтверждения уровня, мс. 0 — срабатывать сразу.
+    #[serde(default)]
+    pub dwell_ms: u64,
 }
 
 impl AlarmSpec {

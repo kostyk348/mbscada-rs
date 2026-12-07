@@ -11,7 +11,42 @@ and commit dates — nothing is back-filled from memory.
 
 ## [Unreleased]
 
-Nothing since v1.8.0 — `HEAD` is the v1.8.0 tag.
+### Added
+
+- **Slave panel: several devices and address ranges (UI)** — the simulator panel now
+  takes a list of slave IDs (`1,2,3`, up to 64) and one area size, starts them as a
+  bank, and lets the register editor pick which device it edits; on a COM line the list
+  is rejected with an explanation (a physical line serves one device here).
+- **Raw monitor filters (UI)** — the exchange log has function-code and device selects
+  filled from what is actually in the log, every line shows `FCn`/`Un` tags, and
+  filtering is pure client-side (`ui/slave-utils.js`, 6 node tests).
+- **UI design system pass** — one radius scale (8/6/4), one field/surface/row colour set
+  instead of six near-identical blues, tabular numerals in tables/values/log, fixed-width
+  log columns so lines stop shifting, `:focus-visible` outlines for keyboard use.
+- **Multi-slave simulator with address ranges** (`mb-sim::SimBank`, `mb_sim::DataSizes`):
+  one server can now host several slave IDs, each with its own independent data map and
+  its own area sizes (as in the paid "Modbus Slave"). An unknown unit stays silent — a
+  real bus behaviour the master sees as a timeout — and reads outside a configured range
+  answer exception 02 (Illegal Data Address). New `serve_bank()` / `serve_bank_rtu()`
+  keep the existing single-slave `serve()` API untouched.
+- **Raw monitor with filters** (`CommEntry::func`, `CommEntry::unit`, `Engine::log_filtered`,
+  `log_functions`, `log_units`): every exchange is now logged with its Modbus function code
+  and slave ID, requests are logged too (not only responses), so the monitor can be
+  narrowed to e.g. "FC3 from unit 2". Covered by unit and end-to-end tests.
+- **Reconnect backoff and a fast read retry**: a dead device used to be re-opened on a
+  fixed 800 ms timer forever; the wait is now exponential (200 ms → 5 s ceiling) with
+  ±20 % jitter, so a mass network recovery does not hammer every slave at once, and a
+  single timeout no longer drops the link — one immediate re-read is tried first and
+  counted in `ConnStats::retries`. Pure logic lives in `mb-engine::backoff` with three
+  unit tests (growth/cap, reset, jitter bounds).
+- **Alarm hysteresis and dwell time** (`AlarmSpec::hysteresis`, `AlarmSpec::dwell_ms`):
+  a value that wobbles around a setpoint no longer flaps the alarm — release needs the
+  value to leave the threshold by the dead band, and a new level must hold for the dwell
+  time before it is confirmed. Critical levels (`hihi`/`lolo`) still fire immediately so a
+  protective trip is never delayed. Both fields are optional and default to 0, so old
+  projects behave exactly as before. Verified by five unit tests in the new
+  `mb-engine::alarm` module (flapping suppression, release below the dead band, `hihi`
+  priority, short-spike rejection, critical pass-through).
 
 ## [1.8.0] — 2026-11-24
 

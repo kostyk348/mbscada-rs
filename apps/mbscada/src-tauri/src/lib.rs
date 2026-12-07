@@ -6,8 +6,8 @@
 //! only exposes commands — no polling logic.
 
 use mb_engine::{ComputedTag, Connection, Engine, EngineCfg, Poll, Rule, Snapshot};
-use mb_sim::net::SimServer;
-use mb_sim::Sim;
+use mb_sim::net::BankServer;
+use mb_sim::{DataSizes, Sim, SimBank};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
@@ -96,8 +96,15 @@ struct SlaveState {
 /// physical serial line. The device state (`sim`) is shared with the slave
 /// panel editor and the auto-generator either way.
 struct SlaveRun {
-    sim: Arc<Mutex<Sim>>,
-    tcp: Option<SimServer>,
+    /// Несколько slave-устройств: unit → своя карта данных (отзыв: «часто нужно
+    /// несколько slave устройств», «диапазоны регистров»).
+    bank: Arc<Mutex<SimBank>>,
+    /// Одиночное устройство физической линии (serial): SerialServer работает
+    /// с одним `Sim`, поэтому на COM-порту банк ограничен одним unit'ом.
+    serial_sim: Option<Arc<Mutex<Sim>>>,
+    /// Все unit'ы этого запуска (первый — основной).
+    units: Vec<u8>,
+    tcp: Option<BankServer>,
     serial: Option<mb_sim::net::SerialServer>,
     /// "tcp" | "rtutcp" | "serial"
     mode: String,
@@ -122,9 +129,9 @@ impl SlaveRun {
 
     /// True when a Start request repeats the currently running settings
     /// (idempotent no-op). Anything different means: restart the transport.
-    fn matches(&self, port: u16, unit: u8, mode: &str, serial: Option<&SlaveSerialDto>) -> bool {
+    fn matches(&self, port: u16, units: &[u8], mode: &str, serial: Option<&SlaveSerialDto>) -> bool {
         self.mode == mode
-            && self.unit == unit
+            && self.units == units
             && (mode == "serial" || self.port == port)
             && self.serial_cfg.as_ref() == serial
     }
@@ -135,6 +142,8 @@ struct SlaveStatus {
     running: bool,
     addr: String,
     unit: u8,
+    /// Все обслуживаемые slave ID (для панели устройств).
+    units: Vec<u8>,
     /// Legacy mirror of `mode == "rtutcp"` (v1.3 UI used a bool).
     rtu: bool,
     mode: String,
@@ -184,6 +193,7 @@ fn slave_status_of(run: Option<&SlaveRun>) -> SlaveStatus {
             running: true,
             addr: r.desc.clone(),
             unit: r.unit,
+            units: r.units.clone(),
             rtu: r.mode == "rtutcp",
             mode: r.mode.clone(),
             clients: r.tcp.as_ref().map(|s| s.clients()).unwrap_or(0),
@@ -192,6 +202,7 @@ fn slave_status_of(run: Option<&SlaveRun>) -> SlaveStatus {
             running: false,
             addr: String::new(),
             unit: 1,
+            units: Vec::new(),
             rtu: false,
             mode: String::new(),
             clients: 0,
@@ -199,19 +210,69 @@ fn slave_status_of(run: Option<&SlaveRun>) -> SlaveStatus {
     }
 }
 
+/// Размеры областей симулятора — диапазоны адресов, как «Address range»
+/// в платном Modbus Slave. Умолчание — полная карта 65536.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SlaveSizesDto {
+    #[serde(default = "def_area_size")]
+    coils: usize,
+    #[serde(default = "def_area_size")]
+    discrete: usize,
+    #[serde(default = "def_area_size")]
+    holding: usize,
+    #[serde(default = "def_area_size")]
+    input: usize,
+}
+
+fn def_area_size() -> usize {
+    65536
+}
+
+impl SlaveSizesDto {
+    fn to_sizes(self) -> DataSizes {
+        DataSizes {
+            coils: self.coils.clamp(1, 65536),
+            discrete: self.discrete.clamp(1, 65536),
+            holding: self.holding.clamp(1, 65536),
+            input: self.input.clamp(1, 65536),
+        }
+    }
+}
+
+/// Максимум устройств в одном банке: защита от случайного «0,1,2,…,247» с
+/// тысячами аллокаций по 65536 слов.
+const MAX_SLAVE_UNITS: usize = 64;
+
 /// Start the in-app slave simulator (idempotent while running).
 /// `mode`: "tcp" | "rtutcp" | "serial" (physical COM/RS-485 line).
+/// `units` — список slave ID (несколько устройств на одном сервере);
+/// `sizes` — размеры областей (диапазоны адресов).
 #[tauri::command]
 fn slave_start(
     slave: State<SlaveState>,
     port: u16,
     unit: u8,
+    units: Option<Vec<u8>>,
+    sizes: Option<SlaveSizesDto>,
     mode: String,
     serial: Option<SlaveSerialDto>,
 ) -> Result<SlaveStatus, String> {
+    let mut list: Vec<u8> = units.unwrap_or_default().into_iter().filter(|u| *u <= 247).collect();
+    if list.is_empty() {
+        list.push(unit);
+    }
+    list.sort_unstable();
+    list.dedup();
+    if list.len() > MAX_SLAVE_UNITS {
+        return Err(format!("слишком много устройств: {} (максимум {MAX_SLAVE_UNITS})", list.len()));
+    }
+    let area = sizes.map(|s| s.to_sizes()).unwrap_or_default();
+    let primary = list[0];
+
     let mut g = slave.run.lock().map_err(|_| "lock".to_string())?;
     if let Some(r) = g.as_ref() {
-        if r.matches(port, unit, &mode, serial.as_ref()) {
+        if r.matches(port, &list, &mode, serial.as_ref()) {
             return Ok(slave_status_of(Some(r)));
         }
         // Settings changed while running — restart the transport with the
@@ -220,11 +281,23 @@ fn slave_start(
             old.stop();
         }
     }
-    let (shared, tcp, serialsrv, desc, serial_cfg) = match mode.as_str() {
+
+    let bank_struct = {
+        let mut b = SimBank::new();
+        for u in &list {
+            b.add_unit(*u, area);
+        }
+        b
+    };
+
+    let (bank, serial_sim, tcp, serialsrv, desc, serial_cfg) = match mode.as_str() {
         "serial" => {
             let d = serial.ok_or("не заданы параметры COM-порта")?;
             if d.port.trim().is_empty() {
                 return Err("не выбран COM-порт — выберите порт в панели и нажмите ⟳ Обновить, если адаптер появился недавно".into());
+            }
+            if list.len() > 1 {
+                return Err("физическая линия COM/RS-485 обслуживает одно устройство — оставьте один Slave ID".into());
             }
             let p = mb_sim::net::SerialParams {
                 port: d.port.clone(),
@@ -233,39 +306,44 @@ fn slave_start(
                 data_bits: d.data_bits,
                 stop_bits: d.stop_bits,
             };
-            let sim = Arc::new(Mutex::new(Sim::new(unit)));
+            let sim = Arc::new(Mutex::new(Sim::with_sizes(primary, area)));
             let srv = mb_sim::net::serve_serial_shared(Arc::clone(&sim), &p)
                 .map_err(|e| e.to_string())?;
             let desc = srv.desc.clone();
-            (sim, None, Some(srv), desc, Some(d))
+            (Arc::new(Mutex::new(bank_struct)), Some(sim), None, Some(srv), desc, Some(d))
         }
         _ => {
             let bind = format!("0.0.0.0:{port}");
             let rtu = mode == "rtutcp";
             let server = if rtu {
-                mb_sim::net::serve_rtu(Sim::new(unit), &bind)
+                mb_sim::net::serve_bank_rtu(bank_struct, &bind)
             } else {
-                mb_sim::net::serve(Sim::new(unit), &bind)
+                mb_sim::net::serve_bank(bank_struct, &bind)
             }
             .map_err(|e| format!("порт {port} занять не удалось: {e}"))?;
             let desc = server.addr.to_string();
-            (Arc::clone(&server.sim), Some(server), None, desc, None)
+            let shared = Arc::clone(&server.bank);
+            (shared, None, Some(server), None, desc, None)
         }
     };
+
     let st = SlaveStatus {
         running: true,
         addr: desc.clone(),
-        unit,
+        unit: primary,
+        units: list.clone(),
         rtu: mode == "rtutcp",
         mode: mode.clone(),
         clients: 0,
     };
     *g = Some(SlaveRun {
-        sim: shared,
+        bank,
+        serial_sim,
+        units: list,
         tcp,
         serial: serialsrv,
         mode,
-        unit,
+        unit: primary,
         desc,
         port,
         serial_cfg,
@@ -290,72 +368,56 @@ fn slave_status(slave: State<SlaveState>) -> SlaveStatus {
     slave_status_of(r)
 }
 
-/// Read raw registers/bits of the simulated device (bits come back as 0/1).
-#[tauri::command]
-fn slave_read(
-    slave: State<SlaveState>,
-    area: String,
-    start: u16,
-    qty: u16,
-) -> Result<Vec<u16>, String> {
-    let g = slave.run.lock().map_err(|_| "lock".to_string())?;
-    let run = g.as_ref().ok_or("slave не запущен")?;
-    let sim = run.sim.lock().map_err(|_| "lock".to_string())?;
+/// Чтение сырых регистров/битов одного устройства банка.
+fn read_from_sim(sim: &Sim, area: &str, start: u16, qty: u16) -> Result<Vec<u16>, String> {
     let a = start as usize;
     let n = qty as usize;
-    let out = match area.as_str() {
-        "holding" => sim.holding.get(a..a + n).ok_or("вне диапазона")?.to_vec(),
-        "input" => sim.input.get(a..a + n).ok_or("вне диапазона")?.to_vec(),
-        "coils" => sim
+    let end = a.checked_add(n).ok_or("вне диапазона")?;
+    match area {
+        "holding" => Ok(sim.holding.get(a..end).ok_or("вне диапазона")?.to_vec()),
+        "input" => Ok(sim.input.get(a..end).ok_or("вне диапазона")?.to_vec()),
+        "coils" => Ok(sim
             .coils
-            .get(a..a + n)
+            .get(a..end)
             .ok_or("вне диапазона")?
             .iter()
             .map(|b| *b as u16)
-            .collect(),
-        "discrete" => sim
+            .collect()),
+        "discrete" => Ok(sim
             .discrete
-            .get(a..a + n)
+            .get(a..end)
             .ok_or("вне диапазона")?
             .iter()
             .map(|b| *b as u16)
-            .collect(),
-        other => return Err(format!("неизвестная область {other}")),
-    };
-    Ok(out)
+            .collect()),
+        other => Err(format!("неизвестная область {other}")),
+    }
 }
 
-/// Write raw registers/bits of the simulated device (used by the slave panel
-/// editor and the auto-generator; external masters write via Modbus itself).
-#[tauri::command]
-fn slave_write(
-    slave: State<SlaveState>,
-    area: String,
-    start: u16,
-    values: Vec<u16>,
-) -> Result<(), String> {
-    let g = slave.run.lock().map_err(|_| "lock".to_string())?;
-    let run = g.as_ref().ok_or("slave не запущен")?;
-    let mut sim = run.sim.lock().map_err(|_| "lock".to_string())?;
+/// Запись сырых регистров/битов одного устройства банка.
+fn write_to_sim(sim: &mut Sim, area: &str, start: u16, values: &[u16]) -> Result<(), String> {
     let a = start as usize;
     let n = values.len();
-    match area.as_str() {
-        "holding" => {
-            let dst = sim.holding.get_mut(a..a + n).ok_or("вне диапазона")?;
-            dst.copy_from_slice(&values);
-        }
-        "input" => {
-            let dst = sim.input.get_mut(a..a + n).ok_or("вне диапазона")?;
-            dst.copy_from_slice(&values);
-        }
+    let end = a.checked_add(n).ok_or("вне диапазона")?;
+    match area {
+        "holding" => sim
+            .holding
+            .get_mut(a..end)
+            .ok_or("вне диапазона")?
+            .copy_from_slice(values),
+        "input" => sim
+            .input
+            .get_mut(a..end)
+            .ok_or("вне диапазона")?
+            .copy_from_slice(values),
         "coils" => {
-            let dst = sim.coils.get_mut(a..a + n).ok_or("вне диапазона")?;
+            let dst = sim.coils.get_mut(a..end).ok_or("вне диапазона")?;
             for (d, v) in dst.iter_mut().zip(values.iter()) {
                 *d = *v != 0;
             }
         }
         "discrete" => {
-            let dst = sim.discrete.get_mut(a..a + n).ok_or("вне диапазона")?;
+            let dst = sim.discrete.get_mut(a..end).ok_or("вне диапазона")?;
             for (d, v) in dst.iter_mut().zip(values.iter()) {
                 *d = *v != 0;
             }
@@ -363,6 +425,60 @@ fn slave_write(
         other => return Err(format!("неизвестная область {other}")),
     }
     Ok(())
+}
+
+/// Read raw registers/bits of one simulated device (`unit` выбирает устройство
+/// банка; `None` — устройство по умолчанию).
+#[tauri::command]
+fn slave_read(
+    slave: State<SlaveState>,
+    unit: Option<u8>,
+    area: String,
+    start: u16,
+    qty: u16,
+) -> Result<Vec<u16>, String> {
+    let g = slave.run.lock().map_err(|_| "lock".to_string())?;
+    let run = g.as_ref().ok_or("slave не запущен")?;
+    let u = unit.unwrap_or(run.unit);
+    if let Some(sim) = run.serial_sim.as_ref() {
+        if u != run.unit {
+            return Err(format!("на COM-линии доступно одно устройство (unit {})", run.unit));
+        }
+        let sim = sim.lock().map_err(|_| "lock".to_string())?;
+        return read_from_sim(&sim, &area, start, qty);
+    }
+    let bank = run.bank.lock().map_err(|_| "lock".to_string())?;
+    let sim = bank
+        .get(u)
+        .ok_or_else(|| format!("устройство {u} не сконфигурировано"))?;
+    read_from_sim(sim, &area, start, qty)
+}
+
+/// Write raw registers/bits of one simulated device (used by the slave panel
+/// editor and the auto-generator; external masters write via Modbus itself).
+#[tauri::command]
+fn slave_write(
+    slave: State<SlaveState>,
+    unit: Option<u8>,
+    area: String,
+    start: u16,
+    values: Vec<u16>,
+) -> Result<(), String> {
+    let g = slave.run.lock().map_err(|_| "lock".to_string())?;
+    let run = g.as_ref().ok_or("slave не запущен")?;
+    let u = unit.unwrap_or(run.unit);
+    if let Some(sim) = run.serial_sim.as_ref() {
+        if u != run.unit {
+            return Err(format!("на COM-линии доступно одно устройство (unit {})", run.unit));
+        }
+        let mut sim = sim.lock().map_err(|_| "lock".to_string())?;
+        return write_to_sim(&mut sim, &area, start, &values);
+    }
+    let mut bank = run.bank.lock().map_err(|_| "lock".to_string())?;
+    let sim = bank
+        .get_mut(u)
+        .ok_or_else(|| format!("устройство {u} не сконфигурировано"))?;
+    write_to_sim(sim, &area, start, &values)
 }
 
 #[tauri::command]

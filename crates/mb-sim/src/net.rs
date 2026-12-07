@@ -526,6 +526,78 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn bank_serves_two_units_independently() {
+        let mut bank = crate::SimBank::new();
+        bank.add_unit(1, crate::DataSizes::uniform(16));
+        bank.add_unit(2, crate::DataSizes::uniform(16));
+        bank.get_mut(1).unwrap().holding[0] = 111;
+        bank.get_mut(2).unwrap().holding[0] = 222;
+        let server = serve_bank(bank, "127.0.0.1:0").expect("bind");
+        let mut s = TcpStream::connect(server.addr).expect("connect");
+        let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+
+        let read_unit = |s: &mut TcpStream, unit: u8| -> Option<Vec<u16>> {
+            let pdu = Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+            let frame = mbap::MbapFrame { transaction: 1, unit, pdu }.encode();
+            s.write_all(&frame).ok()?;
+            s.flush().ok()?;
+            let mut head = vec![0u8; 6];
+            s.read_exact(&mut head).ok()?;
+            let total = mbap::frame_len(&head).ok()?;
+            let mut rest = vec![0u8; total - 6];
+            s.read_exact(&mut rest).ok()?;
+            head.extend_from_slice(&rest);
+            let f = mbap::parse(&head).ok()?;
+            match decode_response(&f.pdu).ok()? {
+                Response::Registers(v) => Some(v),
+                _ => None,
+            }
+        };
+
+        assert_eq!(read_unit(&mut s, 1), Some(vec![111]), "unit 1 — свои данные");
+        assert_eq!(read_unit(&mut s, 2), Some(vec![222]), "unit 2 — свои данные");
+        assert_eq!(read_unit(&mut s, 9), None, "неизвестный unit молчит (таймаут)");
+
+        // адрес вне настроенного диапазона → exception 02
+        let pdu = Request::ReadHoldingRegisters { addr: 20, qty: 1 }.encode();
+        let frame = mbap::MbapFrame { transaction: 2, unit: 1, pdu }.encode();
+        s.write_all(&frame).unwrap();
+        s.flush().unwrap();
+        let mut head = vec![0u8; 6];
+        s.read_exact(&mut head).unwrap();
+        let total = mbap::frame_len(&head).unwrap();
+        let mut rest = vec![0u8; total - 6];
+        s.read_exact(&mut rest).unwrap();
+        head.extend_from_slice(&rest);
+        let f = mbap::parse(&head).unwrap();
+        assert_eq!(f.pdu[0], 0x83, "код функции с флагом ошибки");
+        assert_eq!(f.pdu[1], 0x02, "IllegalDataAddress");
+
+        server.stop();
+    }
+
+    #[test]
+    fn bank_rtu_routes_by_unit() {
+        let mut bank = crate::SimBank::new();
+        bank.add_unit(3, crate::DataSizes::uniform(8));
+        bank.add_unit(4, crate::DataSizes::uniform(8));
+        bank.get_mut(3).unwrap().holding[1] = 33;
+        bank.get_mut(4).unwrap().holding[1] = 44;
+        let server = serve_bank_rtu(bank, "127.0.0.1:0").expect("bind");
+        let mut s = TcpStream::connect(server.addr).expect("connect");
+        let req = Request::ReadHoldingRegisters { addr: 1, qty: 1 }.encode();
+        s.write_all(&rtu::encode(4, &req)).unwrap();
+        s.flush().unwrap();
+        thread::sleep(Duration::from_millis(120));
+        let mut buf = [0u8; 64];
+        let n = s.read(&mut buf).unwrap();
+        let (unit, pdu) = rtu::parse(&buf[..n]).unwrap();
+        assert_eq!(unit, 4, "ответ от запрошенного unit'а");
+        assert_eq!(decode_response(&pdu).unwrap(), Response::Registers(vec![44]));
+        server.stop();
+    }
     #[test]
     fn rtu_roundtrip_and_stop() {
         let server = serve_rtu(Sim::new(1), "127.0.0.1:0").expect("bind");
@@ -668,5 +740,175 @@ mod tests {
         assert_eq!(rtu_frame_len(&[0x01, 0x10, 0, 0, 0, 2, 4]), Some(13));
         assert_eq!(rtu_frame_len(&[0x01, 0x10]), Some(7));
         assert_eq!(rtu_frame_len(&[0x01, 0x99]), None);
+    }
+}
+
+// ---------------------------------------------------------------- банк slave-устройств
+
+/// Сервер с несколькими slave-устройствами (`SimBank`): каждый unit отвечает
+/// своими данными, неизвестный — молчит. Отдельный тип, чтобы не менять
+/// проверенный API одиночного `SimServer`.
+pub struct BankServer {
+    pub addr: std::net::SocketAddr,
+    pub bank: Arc<Mutex<crate::SimBank>>,
+    stop: Arc<AtomicBool>,
+    clients: Arc<AtomicUsize>,
+    streams: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl BankServer {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(streams) = self.streams.lock() {
+            for s in streams.iter() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn clients(&self) -> usize {
+        self.clients.load(Ordering::Relaxed)
+    }
+}
+
+/// Modbus/TCP (MBAP) сервер с несколькими slave-ID.
+pub fn serve_bank(bank: crate::SimBank, addr: &str) -> std::io::Result<BankServer> {
+    bank_server(bank, addr, false)
+}
+
+/// RTU-over-TCP сервер с несколькими slave-ID.
+pub fn serve_bank_rtu(bank: crate::SimBank, addr: &str) -> std::io::Result<BankServer> {
+    bank_server(bank, addr, true)
+}
+
+fn bank_server(bank: crate::SimBank, addr: &str, rtu_mode: bool) -> std::io::Result<BankServer> {
+    let listener = TcpListener::bind(addr)?;
+    let local = listener.local_addr()?;
+    let shared = Arc::new(Mutex::new(bank));
+    let stop = Arc::new(AtomicBool::new(false));
+    let clients = Arc::new(AtomicUsize::new(0));
+    let streams: Arc<Mutex<Vec<TcpStream>>> = Arc::new(Mutex::new(Vec::new()));
+    accept_loop_bank(
+        listener,
+        Arc::clone(&shared),
+        rtu_mode,
+        Arc::clone(&stop),
+        Arc::clone(&clients),
+        Arc::clone(&streams),
+    );
+    Ok(BankServer { addr: local, bank: shared, stop, clients, streams })
+}
+
+fn accept_loop_bank(
+    listener: TcpListener,
+    bank: Arc<Mutex<crate::SimBank>>,
+    rtu_mode: bool,
+    stop: Arc<AtomicBool>,
+    clients: Arc<AtomicUsize>,
+    streams: Arc<Mutex<Vec<TcpStream>>>,
+) {
+    thread::spawn(move || {
+        let _ = listener.set_nonblocking(true);
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Ok(cloned) = s.try_clone() {
+                        if let Ok(mut v) = streams.lock() {
+                            v.push(cloned);
+                        }
+                    }
+                    let _ = s.set_nonblocking(true);
+                    clients.fetch_add(1, Ordering::Relaxed);
+                    let guard = ClientGuard(Arc::clone(&clients));
+                    let stop2 = Arc::clone(&stop);
+                    let bank2 = Arc::clone(&bank);
+                    thread::spawn(move || {
+                        let _guard = guard;
+                        let _ = serve_conn_bank(s, bank2, rtu_mode, stop2);
+                    });
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn serve_conn_bank(
+    mut stream: TcpStream,
+    bank: Arc<Mutex<crate::SimBank>>,
+    rtu_mode: bool,
+    stop: Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 2048];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match stream.read(&mut tmp) {
+            Ok(0) => return Ok(()),
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            Err(_) => return Ok(()),
+        }
+        loop {
+            let need = if rtu_mode { rtu_frame_len(&buf) } else { mbap_frame_len(&buf) };
+            let need = match need {
+                Some(n) => n,
+                None => return Ok(()),
+            };
+            if buf.len() < need {
+                break;
+            }
+            let frame: Vec<u8> = buf.drain(..need).collect();
+            let out = {
+                let mut g = match bank.lock() {
+                    Ok(g) => g,
+                    Err(_) => return Ok(()),
+                };
+                handle_bank_frame(&mut g, &frame, rtu_mode)
+            };
+            if let Some(out) = out {
+                if stream.write_all(&out).is_err() {
+                    return Ok(());
+                }
+                let _ = stream.flush();
+            }
+        }
+        if buf.len() > 65536 {
+            return Ok(());
+        }
+    }
+}
+
+fn handle_bank_frame(bank: &mut crate::SimBank, frame: &[u8], rtu_mode: bool) -> Option<Vec<u8>> {
+    if rtu_mode {
+        let (unit, pdu) = rtu::parse(frame).ok()?;
+        bank.handle_pdu(unit, &pdu).map(|r| rtu::encode(unit, &r))
+    } else {
+        let parsed = mbap::parse(frame).ok()?;
+        let unit = parsed.unit;
+        let pdu = bank.handle_pdu(unit, &parsed.pdu)?;
+        Some(
+            mbap::MbapFrame {
+                transaction: parsed.transaction,
+                unit,
+                pdu,
+            }
+            .encode(),
+        )
     }
 }

@@ -35,6 +35,9 @@ pub struct ConnStats {
     pub reconnects: u64,
     /// Epoch ms of the last successful exchange (0 = never).
     pub last_ok_ts: u128,
+    /// Быстрые повторы запроса, спасшие обмен без разрыва соединения.
+    #[serde(default)]
+    pub retries: u64,
 }
 
 /// Per-poll diagnostics (success/error counters).
@@ -117,6 +120,12 @@ pub struct CommEntry {
     pub dir: String,
     pub text: String,
     pub ok: bool,
+    /// Код функции Modbus (1..=6, 15, 16) — для фильтра «сырого монитора».
+    #[serde(default)]
+    pub func: Option<u8>,
+    /// Slave/unit ID, к которому относится обмен.
+    #[serde(default)]
+    pub unit: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +184,8 @@ struct Inner {
     computed: Vec<(ComputedTag, Result<Expr, String>)>,
     /// Append-only event log file (None = disabled).
     log_file: Option<std::fs::File>,
+    /// Состояние гистерезиса/выдержки аварий на каждую строку (poll, addr).
+    alarm_gates: HashMap<(u32, u16), crate::alarm::AlarmGate>,
 }
 
 pub struct Engine {
@@ -280,6 +291,7 @@ impl Engine {
             running: true,
             computed,
             log_file,
+            alarm_gates: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -373,6 +385,40 @@ impl Engine {
             values,
         })
         .map_err(|e| e.to_string())
+    }
+
+    /// Сырой монитор с фильтрацией: `func` — код функции Modbus, `unit` — slave ID.
+    /// `None` в любом аргументе = без фильтра по этому полю. Новейшие записи первыми.
+    pub fn log_filtered(&self, func: Option<u8>, unit: Option<u8>, limit: usize) -> Vec<CommEntry> {
+        let g = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return Vec::new(),
+        };
+        g.log
+            .iter()
+            .filter(|e| func.is_none_or(|f| e.func == Some(f)))
+            .filter(|e| unit.is_none_or(|u| e.unit == Some(u)))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
+
+    /// Коды функций, встречающиеся в текущем логе (для выпадающего фильтра в UI).
+    pub fn log_functions(&self) -> Vec<u8> {
+        let Ok(g) = self.inner.lock() else { return Vec::new() };
+        let mut v: Vec<u8> = g.log.iter().filter_map(|e| e.func).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Slave-адреса, встречающиеся в текущем логе (для фильтра в UI).
+    pub fn log_units(&self) -> Vec<u8> {
+        let Ok(g) = self.inner.lock() else { return Vec::new() };
+        let mut v: Vec<u8> = g.log.iter().filter_map(|e| e.unit).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -604,7 +650,42 @@ fn level_style(level: &str) -> (Option<String>, Option<String>, bool) {
     }
 }
 
-fn build_rows(poll: &Poll, regs: &[u16], rules: &[Rule], quality: &str) -> Vec<RowView> {
+/// Уровни аварий по уставкам с гистерезисом и выдержкой.
+/// Возвращает addr → (подтверждённый уровень, сообщение). Мутирует гейты.
+fn alarm_levels(
+    poll: &Poll,
+    regs: &[u16],
+    gates: &mut HashMap<(u32, u16), crate::alarm::AlarmGate>,
+) -> HashMap<u16, (String, String)> {
+    let mut out = HashMap::new();
+    let values = decode(regs, poll.fmt);
+    for (i, addr) in poll.row_addrs().iter().enumerate() {
+        let Some(spec) = poll.alarm_of(*addr) else { continue };
+        let value = values.get(i).copied().unwrap_or(0.0);
+        let scaled = value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
+        let gate = gates.entry((poll.id, *addr)).or_insert_with(crate::alarm::AlarmGate::new);
+        let cur = gate.level().to_string();
+        let (raw_level, raw_msg) = spec.check_hysteretic(scaled, &cur, spec.hysteresis);
+        let confirmed = gate.step(&raw_level, now_ms() as u64, spec.dwell_ms).to_string();
+        let msg = if confirmed == "ok" {
+            String::new()
+        } else if confirmed == raw_level {
+            raw_msg
+        } else {
+            spec.message_for(&confirmed)
+        };
+        out.insert(*addr, (confirmed, msg));
+    }
+    out
+}
+
+fn build_rows(
+    poll: &Poll,
+    regs: &[u16],
+    rules: &[Rule],
+    quality: &str,
+    levels: &HashMap<u16, (String, String)>,
+) -> Vec<RowView> {
     let step = poll.regs_per_value();
     let values = decode(regs, poll.fmt);
     let addrs = poll.row_addrs();
@@ -631,9 +712,9 @@ fn build_rows(poll: &Poll, regs: &[u16], rules: &[Rule], quality: &str) -> Vec<R
         let scaled =
             value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
 
-        let (mut level, mut msg) = poll
-            .alarm_of(*addr)
-            .map(|a| a.check(scaled))
+        let (mut level, mut msg) = levels
+            .get(addr)
+            .cloned()
             .unwrap_or_else(|| ("ok".into(), String::new()));
 
         let (mut fg, mut bg, mut blink) = level_style(&level);
@@ -694,6 +775,20 @@ fn build_rows(poll: &Poll, regs: &[u16], rules: &[Rule], quality: &str) -> Vec<R
 }
 
 fn push_log(inner: &Arc<Mutex<Inner>>, conn: &str, dir: &str, text: String, ok: bool) {
+    push_log_f(inner, conn, dir, text, ok, None, None)
+}
+
+/// Строка монитора с метаданными кадра (функция + unit) для фильтрации.
+#[allow(clippy::too_many_arguments)]
+fn push_log_f(
+    inner: &Arc<Mutex<Inner>>,
+    conn: &str,
+    dir: &str,
+    text: String,
+    ok: bool,
+    func: Option<u8>,
+    unit: Option<u8>,
+) {
     if let Ok(mut g) = inner.lock() {
         g.log.push_front(CommEntry {
             time: now_hms(),
@@ -701,6 +796,8 @@ fn push_log(inner: &Arc<Mutex<Inner>>, conn: &str, dir: &str, text: String, ok: 
             dir: dir.to_string(),
             text: text.clone(),
             ok,
+            func,
+            unit,
         });
         while g.log.len() > 500 {
             g.log.pop_back();
@@ -737,6 +834,8 @@ fn conn_loop(
     let mut opens: u64 = 0; // successful transport opens (reconnect diagnostics)
     let mut pending: Vec<Command> = Vec::new(); // writes waiting for the link
     let mut last_open_err: Option<Instant> = None;
+    // Экспоненциальный backoff переоткрытия: 200 мс → потолок 5 с, ±20 % джиттера.
+    let mut backoff = crate::backoff::Backoff::default();
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -798,6 +897,7 @@ fn conn_loop(
                 Ok(t) => {
                     tr = Some(t);
                     opens += 1;
+                    backoff.reset();
                     update_stats(&inner, &conn_id, |s| {
                         s.online = true;
                         s.last_error.clear();
@@ -830,12 +930,10 @@ fn conn_loop(
                         push_log(&inner, &conn.name, "ERR", e.to_string(), false);
                         last_open_err = Some(Instant::now());
                     }
-                    // Write-only pending work retries faster than scans.
-                    thread::sleep(Duration::from_millis(if polls.is_empty() {
-                        200
-                    } else {
-                        800
-                    }));
+                    // Пауза растёт экспоненциально: мёртвое устройство не долбим
+                    // раз в 800 мс вечно, а массовое восстановление сети разводим
+                    // джиттером. Write-only очередь ждёт своей попытки.
+                    thread::sleep(backoff.next_delay());
                     continue;
                 }
             }
@@ -857,13 +955,36 @@ fn conn_loop(
             }
             next_due.insert(poll.id, now + Duration::from_millis(poll.scan_ms.max(20)));
             did = true;
+            push_log_f(
+                &inner,
+                &polls_conn_name(&inner, &conn_id),
+                "TX",
+                format!(
+                    "{}: FC{} addr {} qty {} → unit {}",
+                    poll.name, poll.func, poll.start, poll.qty, poll.slave
+                ),
+                true,
+                Some(poll.func),
+                Some(poll.slave),
+            );
             let t0 = Instant::now();
-            match read_poll(tr.as_mut().unwrap(), poll) {
+            let mut attempt = read_poll(tr.as_mut().unwrap(), poll);
+            if attempt.is_err() {
+                // Один быстрый повтор: одиночный таймаут на помехе/загрузке сети
+                // не должен рвать соединение и обнулять качество всех строк.
+                std::thread::sleep(Duration::from_millis(30));
+                if let Ok(regs) = read_poll(tr.as_mut().unwrap(), poll) {
+                    update_stats(&inner, &conn_id, |s| s.retries += 1);
+                    attempt = Ok(regs);
+                }
+            }
+            match attempt {
                 Ok(regs) => {
                     let dt = t0.elapsed().as_secs_f64() * 1000.0;
                     let rows = {
-                        let g = inner.lock().unwrap();
-                        build_rows(poll, &regs, &g.rules, "good")
+                        let mut g = inner.lock().unwrap();
+                        let lv = alarm_levels(poll, &regs, &mut g.alarm_gates);
+                        build_rows(poll, &regs, &g.rules, "good", &lv)
                     };
                     let n = rows.len();
                     let ts = now_ms();
@@ -887,12 +1008,15 @@ fn conn_loop(
                             s.last_ok_ts = ts;
                         }
                     }
-                    push_log(
+                    backoff.reset();
+                    push_log_f(
                         &inner,
                         &polls_conn_name(&inner, &conn_id),
                         "RX",
                         format!("{}: {} значений, {:.1} мс", poll.name, n, dt),
                         true,
+                        Some(poll.func),
+                        Some(poll.slave),
                     );
                 }
                 Err(e) => {
@@ -921,12 +1045,14 @@ fn conn_loop(
                         g.rows.insert(poll.id, bad);
                         g.poll_stats.entry(poll.id).or_default().err += 1;
                     }
-                    push_log(
+                    push_log_f(
                         &inner,
                         &polls_conn_name(&inner, &conn_id),
                         "ERR",
                         format!("{}: {}", poll.name, msg),
                         false,
+                        Some(poll.func),
+                        Some(poll.slave),
                     );
                     tr = None;
                     break;
