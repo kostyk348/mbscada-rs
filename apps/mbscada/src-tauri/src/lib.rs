@@ -537,13 +537,102 @@ fn restart(state: &AppState) {
     } else {
         None
     };
+    // Тренд-архив: включается настройкой «Журнал и архив». Файл кладём рядом
+    // с CSV-журналом (`<path>.trend`), чтобы одна папка проекта — один журнал.
+    let (archive_path, archive_points) = if cfg.archive.enabled {
+        let base = cfg.archive.path.trim();
+        let p = if base.is_empty() {
+            std::env::temp_dir()
+                .join("mbscada-trends.mbarc")
+                .to_string_lossy()
+                .to_string()
+        } else {
+            format!("{base}.trend")
+        };
+        // 20 000 точек на серию ≈ 16 часов при опросе раз в 3 с.
+        (Some(p), 20_000usize)
+    } else {
+        (None, 0usize)
+    };
     *state.engine.lock().unwrap() = Some(Engine::start_with(EngineCfg {
         connections: cfg.connections,
         polls: cfg.polls,
         rules: cfg.rules,
         computed: cfg.computed,
         log_path,
+        archive_path,
+        archive_points,
+        archive_rotate_bytes: 64 * 1024 * 1024,
     }));
+}
+
+// ------------------------------------------------------------------ trends --
+
+/// Точка тренда для фронтенда.
+#[derive(Debug, Clone, Serialize)]
+struct TrendPoint {
+    ts_ms: u64,
+    value: f32,
+}
+
+/// Тренд по адресу за диапазон (мс), прореженный до `max_points`.
+#[tauri::command]
+fn archive_trend(
+    state: State<AppState>,
+    poll_id: u32,
+    addr: u16,
+    from_ms: Option<u64>,
+    to_ms: Option<u64>,
+    max_points: Option<usize>,
+) -> Vec<TrendPoint> {
+    let g = state.engine.lock().unwrap();
+    let Some(eng) = g.as_ref() else { return Vec::new() };
+    eng.archive_query(
+        poll_id,
+        addr,
+        from_ms.unwrap_or(0),
+        to_ms.unwrap_or(u64::MAX),
+        max_points.unwrap_or(600),
+    )
+    .into_iter()
+    .map(|p| TrendPoint { ts_ms: p.ts_ms, value: p.value })
+    .collect()
+}
+
+/// Серии, по которым архив успел накопить точки: `[[poll_id, addr], ...]`.
+#[tauri::command]
+fn archive_series(state: State<AppState>) -> Vec<(u32, u16)> {
+    state
+        .engine
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|e| e.archive_series())
+        .unwrap_or_default()
+}
+
+/// Выгрузить тренд в CSV-файл. Возвращает число записанных строк данных.
+#[tauri::command]
+fn archive_export(
+    state: State<AppState>,
+    path: String,
+    poll_id: Option<u32>,
+    from_ms: Option<u64>,
+    to_ms: Option<u64>,
+) -> Result<usize, String> {
+    let csv = {
+        let g = state.engine.lock().unwrap();
+        let Some(eng) = g.as_ref() else { return Err("движок не запущен".into()) };
+        eng.archive_csv(poll_id, from_ms.unwrap_or(0), to_ms.unwrap_or(u64::MAX))
+    };
+    if csv.is_empty() {
+        return Err("архив трендов выключен или пуст — включите «Журнал и архив»".into());
+    }
+    if let Some(dir) = std::path::Path::new(&path).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(&path, &csv).map_err(|e| format!("не удалось записать {path}: {e}"))?;
+    Ok(csv.lines().count().saturating_sub(1))
 }
 
 #[tauri::command]
@@ -796,6 +885,9 @@ pub fn run() {
             update_check,
             update_install,
             slave_start,
+            archive_trend,
+            archive_series,
+            archive_export,
             slave_stop,
             slave_status,
             slave_read,

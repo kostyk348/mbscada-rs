@@ -258,6 +258,9 @@ fn computed_tags_evaluate_from_labels_and_aliases() {
             ctag("ПлохойСинтаксис", "2 +"),
         ],
         log_path: None,
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 64 * 1024 * 1024,
     });
     std::thread::sleep(Duration::from_millis(400));
     let snap = eng.snapshot();
@@ -296,6 +299,9 @@ fn event_log_file_receives_journal_lines() {
         rules: vec![],
         computed: vec![],
         log_path: Some(path.to_string_lossy().into_owned()),
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 64 * 1024 * 1024,
     });
     std::thread::sleep(Duration::from_millis(500));
     drop(eng); // flushes the "движок остановлен" line
@@ -397,5 +403,80 @@ fn log_filter_by_function_and_unit() {
     assert_eq!(eng.log_functions(), vec![3, 4], "список функций из лога");
     assert_eq!(eng.log_units(), vec![1, 2], "список unit'ов из лога");
 
+    server.stop();
+}
+
+#[test]
+fn trend_archive_records_polls_and_exports_csv() {
+    let mut sim = Sim::new(1);
+    sim.holding[0] = 42;
+    let server = serve(sim, "127.0.0.1:0").expect("bind");
+
+    // Архив только в памяти: 500 точек на серию.
+    let eng = Engine::start_with(EngineCfg {
+        connections: vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        polls: vec![poll("c1")],
+        rules: vec![],
+        computed: vec![],
+        log_path: None,
+        archive_path: None,
+        archive_points: 500,
+        archive_rotate_bytes: 1 << 20,
+    });
+    assert!(eng.archive_enabled(), "архив включён при archive_points > 0");
+
+    std::thread::sleep(Duration::from_millis(500));
+    let mut n = eng.archive_len(1, 0);
+    // Опрос каждые 50 мс — за 500 мс должно быть несколько точек.
+    if n < 2 {
+        std::thread::sleep(Duration::from_millis(400));
+        n = eng.archive_len(1, 0);
+    }
+    assert!(n >= 2, "точки тренда пишутся: {n}");
+
+    let pts = eng.archive_query(1, 0, 0, u64::MAX, 1000);
+    assert!(!pts.is_empty(), "запрос тренда возвращает точки");
+    assert!(
+        pts.iter().all(|p| (p.value - 42.0).abs() < 0.001),
+        "в тренд идёт скалированное значение: {:?}",
+        pts.iter().map(|p| p.value).take(3).collect::<Vec<_>>()
+    );
+    // Точки идут по времени и не дублируются.
+    let mut prev = 0u64;
+    for p in &pts {
+        assert!(p.ts_ms >= prev, "тренд упорядочен по времени");
+        prev = p.ts_ms;
+    }
+
+    let csv = eng.archive_csv(Some(1), 0, u64::MAX);
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "ts_ms,poll,addr,value", "шапка CSV");
+    assert!(lines.len() > 1, "в CSV есть строки значений: {}", lines.len());
+    assert!(lines[1].starts_with(&format!("{}", pts.first().unwrap().ts_ms)));
+
+    let series = eng.archive_series();
+    assert!(series.contains(&(1u32, 0u16)), "серия poll1/addr0 в списке: {series:?}");
+
+    server.stop();
+}
+
+#[test]
+fn archive_off_by_default() {
+    let server = serve(seeded(), "127.0.0.1:0").expect("bind");
+    let eng = Engine::start_with(EngineCfg {
+        connections: vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        polls: vec![poll("c1")],
+        rules: vec![],
+        computed: vec![],
+        log_path: None,
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 0,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!eng.archive_enabled(), "по умолчанию архив выключен");
+    assert_eq!(eng.archive_len(1, 0), 0);
+    assert!(eng.archive_query(1, 0, 0, u64::MAX, 100).is_empty());
+    assert!(eng.archive_csv(None, 0, u64::MAX).is_empty());
     server.stop();
 }
