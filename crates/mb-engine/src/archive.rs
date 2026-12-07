@@ -19,7 +19,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"MBARC 1";
+const MAGIC: &[u8] = b"MBARC 1";
 const REC: usize = 18;
 
 /// Точка тренда.
@@ -72,8 +72,16 @@ impl Archive {
             dirty: 0,
         };
         a.load_existing()?;
-        let f = OpenOptions::new().create(true).append(true).open(&path)?;
-        a.bytes = f.metadata()?.len();
+        let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut bytes = f.metadata()?.len();
+        // Новый (пустой) файл должен начинаться с сигнатуры, иначе при
+        // следующем открытии он выглядит «чужим» и данные отбрасываются.
+        if bytes == 0 {
+            f.write_all(MAGIC)?;
+            f.flush()?;
+            bytes = MAGIC.len() as u64;
+        }
+        a.bytes = bytes;
         a.file = Some(BufWriter::new(f));
         Ok(a)
     }

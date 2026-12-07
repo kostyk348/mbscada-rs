@@ -186,6 +186,9 @@ struct Inner {
     log_file: Option<std::fs::File>,
     /// Состояние гистерезиса/выдержки аварий на каждую строку (poll, addr).
     alarm_gates: HashMap<(u32, u16), crate::alarm::AlarmGate>,
+    /// Архив трендов (None = выключен). Своя Mutex: запись точки не должна
+    /// ждать снапшота UI и наоборот.
+    archive: Option<Arc<Mutex<crate::archive::Archive>>>,
 }
 
 pub struct Engine {
@@ -254,6 +257,9 @@ impl Engine {
             rules,
             computed: vec![],
             log_path: None,
+            archive_path: None,
+            archive_points: 0,
+            archive_rotate_bytes: 64 * 1024 * 1024,
         })
     }
 
@@ -277,6 +283,20 @@ impl Engine {
                 .open(p)
                 .ok()
         });
+        // Архив трендов: файл, если задан путь; только память, если задан
+        // лимит точек без файла; None — выключен (поведение до v1.9).
+        let archive = match (cfg.archive_path.as_deref(), cfg.archive_points) {
+            (Some(p), pts) => {
+                if let Some(dir) = std::path::Path::new(p).parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                crate::archive::Archive::open(p, pts.max(600), cfg.archive_rotate_bytes)
+                    .ok()
+                    .map(|a| Arc::new(Mutex::new(a)))
+            }
+            (None, pts) if pts > 0 => Some(Arc::new(Mutex::new(crate::archive::Archive::memory(pts)))),
+            _ => None,
+        };
         let computed = compile_computed(cfg.computed);
         let inner = Arc::new(Mutex::new(Inner {
             connections: conn_map,
@@ -292,6 +312,7 @@ impl Engine {
             computed,
             log_file,
             alarm_gates: HashMap::new(),
+            archive,
         }));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -385,6 +406,51 @@ impl Engine {
             values,
         })
         .map_err(|e| e.to_string())
+    }
+
+    /// Архив включён и пишет точки?
+    pub fn archive_enabled(&self) -> bool {
+        self.inner.lock().map(|g| g.archive.is_some()).unwrap_or(false)
+    }
+
+    /// Клон Arc архива без удержания внутреннего лока (безопасно для вызывающего).
+    fn archive_arc(&self) -> Option<Arc<Mutex<crate::archive::Archive>>> {
+        self.inner.lock().ok().and_then(|g| g.archive.clone())
+    }
+
+    /// Тренд по одному адресу: точки `[from_ms, to_ms]`, прореженные до `max_points`.
+    pub fn archive_query(
+        &self,
+        poll_id: u32,
+        addr: u16,
+        from_ms: u64,
+        to_ms: u64,
+        max_points: usize,
+    ) -> Vec<crate::archive::Point> {
+        let Some(a) = self.archive_arc() else { return Vec::new() };
+        let Ok(g) = a.lock() else { return Vec::new() };
+        g.query(poll_id, addr, from_ms, to_ms, max_points)
+    }
+
+    /// Сколько точек накоплено по серии (для индикатора в UI).
+    pub fn archive_len(&self, poll_id: u32, addr: u16) -> usize {
+        let Some(a) = self.archive_arc() else { return 0 };
+        let Ok(g) = a.lock() else { return 0 };
+        g.len(poll_id, addr)
+    }
+
+    /// CSV-выгрузка тренда: `ts_ms,poll,addr,value` (за смену или за диапазон).
+    pub fn archive_csv(&self, poll_id: Option<u32>, from_ms: u64, to_ms: u64) -> String {
+        let Some(a) = self.archive_arc() else { return String::new() };
+        let Ok(g) = a.lock() else { return String::new() };
+        g.to_csv(poll_id, from_ms, to_ms)
+    }
+
+    /// Серии, по которым есть данные: `(poll_id, addr)`.
+    pub fn archive_series(&self) -> Vec<(u32, u16)> {
+        let Some(a) = self.archive_arc() else { return Vec::new() };
+        let Ok(g) = a.lock() else { return Vec::new() };
+        g.series_keys()
     }
 
     /// Сырой монитор с фильтрацией: `func` — код функции Modbus, `unit` — slave ID.
@@ -836,6 +902,9 @@ fn conn_loop(
     let mut last_open_err: Option<Instant> = None;
     // Экспоненциальный backoff переоткрытия: 200 мс → потолок 5 с, ±20 % джиттера.
     let mut backoff = crate::backoff::Backoff::default();
+    // Архив на весь цикл: Arc снимаем один раз, чтобы не брать inner-lock
+    // внутри inner-lock (иначе возможен дедлок при будущих вызовах).
+    let archive = inner.lock().ok().and_then(|g| g.archive.clone());
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -988,6 +1057,14 @@ fn conn_loop(
                     };
                     let n = rows.len();
                     let ts = now_ms();
+                    // Тренд: скалированные значения по адресам строк.
+                    if let Some(a) = archive.as_ref() {
+                        if let Ok(mut arc) = a.lock() {
+                            for r in &rows {
+                                arc.push(poll.id, r.addr, ts as u64, r.scaled as f32);
+                            }
+                        }
+                    }
                     if let Ok(mut g) = inner.lock() {
                         g.rows.insert(poll.id, rows);
                         g.poll_ms.insert(poll.id, dt);

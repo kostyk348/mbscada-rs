@@ -13,6 +13,15 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **On-disk trend archive** (`mb-engine::archive`): values are no longer live-only —
+  every successful poll appends `(ts, poll, addr, scaled value)` to a ring buffer and an
+  append-only file (`"MBARC 1"` header + 18-byte records, torn tail dropped on load,
+  file rotation at a size limit). Ring caps at 20 000 points per series by default
+  (≈16 h at a 3 s scan). Engine API: `archive_query` (range + decimation keeping the
+  ends), `archive_len`, `archive_series`, `archive_csv`; the app exposes
+  `archive_trend`, `archive_series`, `archive_export`. Off unless "Журнал и архив" is
+  enabled. Covered by 6 archive unit tests (ring eviction, decimation, persistence,
+  corrupt header, CSV) and 2 end-to-end engine tests.
 - **Slave panel: several devices and address ranges (UI)** — the simulator panel now
   takes a list of slave IDs (`1,2,3`, up to 64) and one area size, starts them as a
   bank, and lets the register editor pick which device it edits; on a COM line the list
