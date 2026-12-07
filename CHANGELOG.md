@@ -57,6 +57,12 @@ and commit dates — nothing is back-filled from memory.
 
 ### Fixed
 
+- **OPC UA сервер: `application_uri` разведён с URI namespace'а узлов** (`urn:mbscada:app`
+  vs `urn:mbscada:opc`). Diagnostics-менеджер async-opcua регистрирует `application_uri`
+  как свой namespace; при совпадении URI дедуп `NamespaceMap::add_namespace` отдавал
+  обоим менеджерам один индекс пространства — diagnostics «владел» нашими узлами и
+  перезаписывал ответы клиентов на `BadNodeIdUnknown` (двойная диспетчеризация в
+  `invoke_service_concurrently_mut` собирает батчи до выполнения колбэков).
 - Скрытие по атрибуту `hidden` возвращено глобально (`[hidden]{display:none!important}`):
   авторский `display:flex` у баннера обновлений и окна параметров перебивал скрытие —
   баннер обновлений торчал всегда.

@@ -14,7 +14,7 @@ use mb_sim::Sim;
 use opcua::client::{ClientBuilder, IdentityToken, Session};
 use opcua::types::{
     AttributeId, DataValue, EndpointDescription, MessageSecurityMode, NodeId, NumericRange,
-    ObjectId, ReadValueId, StatusCode, TimestampsToReturn, UserTokenPolicy, Variant, WriteValue,
+    ReadValueId, StatusCode, TimestampsToReturn, UserTokenPolicy, Variant, WriteValue,
 };
 
 fn free_port() -> u16 {
@@ -178,7 +178,6 @@ fn client_reads_value_quality_status_and_writes_back() {
     let port = free_port();
     let listen = format!("127.0.0.1:{port}");
     let specs = OpcSpecs::from_parts(&polls, &[calc], &[conn(sim_port)]);
-    let (ntags, ncalcs, nconns) = (specs.tags.len(), specs.calcs.len(), specs.conns.len());
     let mut srv = OpcServer::start(Arc::clone(&engine), specs, &listen).expect("server");
     wait_tcp(&listen);
     let ns = srv.namespace_index();
@@ -188,43 +187,8 @@ fn client_reads_value_quality_status_and_writes_back() {
         .enable_all()
         .build()
         .expect("client runtime");
-    eprintln!(
-        "diag: ns={} srv_nodes={} tags={} calcs={} conns={}",
-        srv.namespace_index(),
-        srv.nodes(),
-        ntags,
-        ncalcs,
-        nconns
-    );
     rt.block_on(async move {
         let (session, ev) = client_session(port).await;
-
-        // Диагностика: папка и тег по NodeClass (существование узлов, без
-        // read-callback'ов).
-        let diag = |node: &str| ReadValueId {
-            node_id: NodeId::new(ns, node),
-            attribute_id: AttributeId::NodeClass as u32,
-            index_range: NumericRange::None,
-            data_encoding: Default::default(),
-        };
-        let vals = session
-            .read(
-                &[diag("mbscada"), diag("p1"), diag("p1_0"),
-                  ReadValueId {
-                      node_id: ObjectId::RootFolder.into(),
-                      attribute_id: AttributeId::NodeClass as u32,
-                      index_range: NumericRange::None,
-                      data_encoding: Default::default(),
-                  }],
-                TimestampsToReturn::Both,
-                0.0,
-            )
-            .await
-            .expect("diag read");
-        eprintln!(
-            "diag: folder={:?} poll_folder={:?} tag={:?} root={:?}",
-            vals[0].status, vals[1].status, vals[2].status, vals[3].status
-        );
 
         // 1. Значение тега приходит из движка (150), качество Good.
         let vals = session
