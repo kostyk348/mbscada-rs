@@ -333,6 +333,20 @@ impl OpcServer {
                 let n = add_tag_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
                 let n = n + add_calc_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
                 let n = n + add_status_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
+                // Диагностика: узлы реально в адресном пространстве и менеджер
+                // владеет namespace? (видно в логе упавшего теста)
+                {
+                    use opcua::server::node_manager::NodeManager as _;
+                    let probe = NodeId::new(ns, "p1_0");
+                    eprintln!(
+                        "opc diag: ns={} exists_root={} exists_p1_0={} ns_map_len={} owns_p1_0={}",
+                        ns,
+                        asp.node_exists(&root),
+                        asp.node_exists(&probe),
+                        asp.namespaces().len(),
+                        nm.owns_node(&probe)
+                    );
+                }
                 n
             };
             (server, handle, nodes, ns)

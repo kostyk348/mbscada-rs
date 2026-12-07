@@ -209,15 +209,21 @@ fn client_reads_value_quality_status_and_writes_back() {
         };
         let vals = session
             .read(
-                &[diag("mbscada"), diag("p1"), diag("p1_0")],
+                &[diag("mbscada"), diag("p1"), diag("p1_0"),
+                  ReadValueId {
+                      node_id: ObjectId::RootFolder.into(),
+                      attribute_id: AttributeId::NodeClass as u32,
+                      index_range: NumericRange::None,
+                      data_encoding: Default::default(),
+                  }],
                 TimestampsToReturn::Both,
                 0.0,
             )
             .await
             .expect("diag read");
         eprintln!(
-            "diag: folder={:?} poll_folder={:?} tag={:?}",
-            vals[0].status, vals[1].status, vals[2].status
+            "diag: folder={:?} poll_folder={:?} tag={:?} root={:?}",
+            vals[0].status, vals[1].status, vals[2].status, vals[3].status
         );
 
         // 1. Значение тега приходит из движка (150), качество Good.
