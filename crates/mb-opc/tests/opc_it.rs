@@ -69,7 +69,7 @@ fn start_engine(port: u16, computed: Vec<ComputedTag>) -> (Arc<Engine>, Vec<Poll
     let polls = vec![p.clone()];
     let engine = Arc::new(Engine::start_with(EngineCfg {
         connections: vec![conn(port)],
-        polls,
+        polls: polls.clone(),
         rules: vec![],
         computed,
         log_path: None,
@@ -94,7 +94,7 @@ fn wait_tcp(listen: &str) {
 }
 
 /// Клиентская сессия None/anonymous к тестовому серверу.
-async fn client_session(port: u16) -> (Session, tokio::task::JoinHandle<StatusCode>) {
+async fn client_session(port: u16) -> (Arc<Session>, tokio::task::JoinHandle<StatusCode>) {
     let mut client = ClientBuilder::new()
         .application_name("opc_it")
         .application_uri("urn:mbscada:opc_it")
@@ -102,7 +102,7 @@ async fn client_session(port: u16) -> (Session, tokio::task::JoinHandle<StatusCo
         .client()
         .expect("client built");
     let endpoint: EndpointDescription = (
-        format!("opc.tcp://127.0.0.1:{port}/"),
+        format!("opc.tcp://127.0.0.1:{port}/").as_str(),
         "None",
         MessageSecurityMode::None,
         UserTokenPolicy::anonymous(),
@@ -120,7 +120,7 @@ async fn client_session(port: u16) -> (Session, tokio::task::JoinHandle<StatusCo
 fn read_request(ns: u16, node: &str) -> ReadValueId {
     ReadValueId {
         node_id: NodeId::new(ns, node),
-        attribute_id: AttributeId::Value,
+        attribute_id: AttributeId::Value as u32,
         index_range: NumericRange::None,
         data_encoding: Default::default(),
     }
@@ -216,7 +216,7 @@ fn client_reads_value_quality_status_and_writes_back() {
         // 4. Write-back: клиент пишет 42 в p1_0 → в устройстве 42.
         let write = WriteValue {
             node_id: NodeId::new(ns, "p1_1"),
-            attribute_id: AttributeId::Value,
+            attribute_id: AttributeId::Value as u32,
             index_range: NumericRange::None,
             value: DataValue {
                 value: Some(Variant::Double(42.0)),
@@ -244,7 +244,7 @@ fn client_reads_value_quality_status_and_writes_back() {
         // проверяем отказ на несуществующем адресе опроса.
         let write = WriteValue {
             node_id: NodeId::new(ns, "p1_999"),
-            attribute_id: AttributeId::Value,
+            attribute_id: AttributeId::Value as u32,
             index_range: NumericRange::None,
             value: DataValue {
                 value: Some(Variant::Double(1.0)),
