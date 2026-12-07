@@ -782,7 +782,7 @@ mod tests {
         let conns = [Connection {
             id: "c1".into(),
             name: "Цех".into(),
-            kind: Default::default(),
+            kind: ConnKind::Tcp,
             host: "127.0.0.1".into(),
             port: 502,
             serial: Default::default(),
