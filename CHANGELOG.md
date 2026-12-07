@@ -11,8 +11,20 @@ and commit dates — nothing is back-filled from memory.
 
 ## [Unreleased]
 
+Ничего после v1.9.0.
+
+## [1.9.0] — 2026-12-07
+
 ### Added
 
+- **OPC UA без OpenSSL** (`mb-opc` переписан на `async-opcua` 0.19): раньше крейт тянул
+  vendored OpenSSL и не собирался на машинах без полноценного perl/openssl-dev (у себя я
+  упёрся в урезанный MSYS-perl). Теперь криптография на чистых Rust-крейтах, и OPC
+  собирается тем же `cargo build`, что и всё остальное. Модель сервера изменилась на
+  честную: каждый тег проекта — переменная адресного пространства, значение которой
+  читается из движка в момент `Read` (read-callback), без «pump»-цикла и второй копии
+  значений. CLI: `mb-opc --project plant.json --listen 0.0.0.0:4840`. Проверено
+  smoke-e2e: сервер стартует, принимает TCP-соединение, останавливается.
 - **MQTT publishing built into the app** (`mb-mqtt` crate, zero dependencies): a minimal
   MQTT 3.1.1 publisher (CONNECT/CONNACK, PUBLISH QoS 0, PINGREQ, DISCONNECT) publishes a
   tag's scaled value to `<prefix>/<poll>/<addr>` **only when it changes**, so a quiet

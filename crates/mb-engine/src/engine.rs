@@ -525,6 +525,26 @@ impl Engine {
         v
     }
 
+    /// Значение одной строки (poll + addr) без клонирования всего снапшота.
+    /// Нужно OPC-серверу: на каждый Read клиента не собираем весь Snapshot.
+    pub fn row_value(&self, poll_id: u32, addr: u16) -> Option<f64> {
+        let g = self.inner.lock().ok()?;
+        let rows = g.rows.get(&poll_id)?;
+        rows.iter().find(|r| r.addr == addr).map(|r| r.scaled)
+    }
+
+    /// Строки опроса как (addr, scaled) — для построения адресного пространства.
+    pub fn poll_rows(&self, poll_id: u32) -> Vec<(u16, f64)> {
+        match self.inner.lock() {
+            Ok(g) => g
+                .rows
+                .get(&poll_id)
+                .map(|rows| rows.iter().map(|r| (r.addr, r.scaled)).collect())
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let g = match self.inner.lock() {
             Ok(g) => g,
