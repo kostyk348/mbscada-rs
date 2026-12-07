@@ -133,6 +133,9 @@ fn bridge_end_to_end() {
         rules: project.rules.clone(),
         computed: project.computed.clone(),
         log_path: None,
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 64 * 1024 * 1024,
     }));
 
     let opc_port = free_port();

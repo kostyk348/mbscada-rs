@@ -129,6 +129,9 @@ fn main() {
         rules: project.rules.clone(),
         computed: project.computed.clone(),
         log_path,
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 64 * 1024 * 1024,
     }));
 
     let (server, nodes, asp, _ns) = build_server_and_space(&project, &listen, &engine);
