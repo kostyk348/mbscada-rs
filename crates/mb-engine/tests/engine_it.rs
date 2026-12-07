@@ -349,3 +349,53 @@ fn typed_poll_f32_row_regs_and_typed_write() {
     let snap2 = eng.snapshot();
     assert_eq!(snap2.polls[0].rows[0].value, 30.0, "typed write reflected");
 }
+
+#[test]
+fn log_filter_by_function_and_unit() {
+    // Два разных опроса: FC3 unit 1 и FC4 unit 2 — фильтр должен их различать.
+    let mut bank = mb_sim::SimBank::new();
+    bank.add_unit(1, mb_sim::DataSizes::uniform(16));
+    bank.add_unit(2, mb_sim::DataSizes::uniform(16));
+    let server = mb_sim::net::serve_bank(bank, "127.0.0.1:0").expect("bind");
+
+    let mut p3 = poll("c1");
+    p3.id = 1;
+    p3.func = 3;
+    p3.slave = 1;
+    let mut p4 = poll("c1");
+    p4.id = 2;
+    p4.name = "IR".into();
+    p4.func = 4;
+    p4.slave = 2;
+
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![p3, p4],
+        vec![],
+    );
+    std::thread::sleep(Duration::from_millis(500));
+
+    let all = eng.log_filtered(None, None, 500);
+    assert!(!all.is_empty(), "лог не пуст");
+    let framed = all.iter().filter(|e| e.func.is_some()).count();
+    assert!(framed >= 2, "в логе есть записи обмена с кодом функции: {framed}");
+    assert!(all.iter().any(|e| e.dir == "TX"), "монитор показывает запросы, не только ответы");
+
+    let fc3 = eng.log_filtered(Some(3), None, 500);
+    assert!(!fc3.is_empty(), "FC3 обмены есть");
+    assert!(fc3.iter().all(|e| e.func == Some(3)), "фильтр по FC3 строгий");
+
+    let unit2 = eng.log_filtered(None, Some(2), 500);
+    assert!(!unit2.is_empty(), "обмены со slave 2 есть");
+    assert!(unit2.iter().all(|e| e.unit == Some(2)), "фильтр по unit строгий");
+
+    let both = eng.log_filtered(Some(4), Some(2), 500);
+    assert!(!both.is_empty(), "FC4 + unit 2 есть");
+    assert!(both.iter().all(|e| e.func == Some(4) && e.unit == Some(2)));
+
+    assert!(eng.log_filtered(Some(16), None, 500).is_empty(), "записи нет — пусто");
+    assert_eq!(eng.log_functions(), vec![3, 4], "список функций из лога");
+    assert_eq!(eng.log_units(), vec![1, 2], "список unit'ов из лога");
+
+    server.stop();
+}
