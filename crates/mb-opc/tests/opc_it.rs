@@ -178,6 +178,7 @@ fn client_reads_value_quality_status_and_writes_back() {
     let port = free_port();
     let listen = format!("127.0.0.1:{port}");
     let specs = OpcSpecs::from_parts(&polls, &[calc], &[conn(sim_port)]);
+    let (ntags, ncalcs, nconns) = (specs.tags.len(), specs.calcs.len(), specs.conns.len());
     let mut srv = OpcServer::start(Arc::clone(&engine), specs, &listen).expect("server");
     wait_tcp(&listen);
     let ns = srv.namespace_index();
@@ -191,9 +192,9 @@ fn client_reads_value_quality_status_and_writes_back() {
         "diag: ns={} srv_nodes={} tags={} calcs={} conns={}",
         srv.namespace_index(),
         srv.nodes(),
-        specs.tags.len(),
-        specs.calcs.len(),
-        specs.conns.len()
+        ntags,
+        ncalcs,
+        nconns
     );
     rt.block_on(async move {
         let (session, ev) = client_session(port).await;
