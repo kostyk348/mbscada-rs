@@ -14,7 +14,7 @@ use mb_sim::Sim;
 use opcua::client::{ClientBuilder, IdentityToken, Session};
 use opcua::types::{
     AttributeId, DataValue, EndpointDescription, MessageSecurityMode, NodeId, NumericRange,
-    ReadValueId, StatusCode, TimestampsToReturn, UserTokenPolicy, Variant, WriteValue,
+    ObjectId, ReadValueId, StatusCode, TimestampsToReturn, UserTokenPolicy, Variant, WriteValue,
 };
 
 fn free_port() -> u16 {
