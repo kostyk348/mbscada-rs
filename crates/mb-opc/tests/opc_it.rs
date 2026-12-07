@@ -64,8 +64,7 @@ fn conn(port: u16) -> Connection {
     }
 }
 
-fn start_engine(port: u16, computed: Vec<ComputedTag>) -> (Arc<Engine>, Vec<Poll>) {
-    let p = poll(1, "HR", 0, 4);
+fn start_engine_with(port: u16, computed: Vec<ComputedTag>, p: Poll) -> (Arc<Engine>, Vec<Poll>) {
     let polls = vec![p.clone()];
     let engine = Arc::new(Engine::start_with(EngineCfg {
         connections: vec![conn(port)],
@@ -79,6 +78,10 @@ fn start_engine(port: u16, computed: Vec<ComputedTag>) -> (Arc<Engine>, Vec<Poll
         mqtt: None,
     }));
     (engine, polls)
+}
+
+fn start_engine(port: u16, computed: Vec<ComputedTag>) -> (Arc<Engine>, Vec<Poll>) {
+    start_engine_with(port, computed, poll(1, "HR", 0, 4))
 }
 
 fn wait_tcp(listen: &str) {
@@ -163,13 +166,19 @@ fn client_reads_value_quality_status_and_writes_back() {
     let sim_server = serve(sim, "127.0.0.1:0").expect("sim bind");
     let sim_port = sim_server.addr.port();
     // Вычисляемый тэг проверяет папку Computed: 150 - 60 = 90.
+    // Ссылки в выражениях резолвятся по МЕТКАМ строк (label_of), поэтому
+    // обе строки получают свои метки — {HR[0]}-стиль с индексами не
+    // матчится ни с меткой ("HR"), ни с fallback-ключом ("HR[0001]").
+    let mut p = poll(1, "HR", 0, 4);
+    p.labels.insert("0".to_string(), "T1".into());
+    p.labels.insert("1".to_string(), "T2".into());
     let calc = ComputedTag {
         name: "ΔT".into(),
-        expr: "{HR[0]} - {HR[1]}".into(),
+        expr: "{T1} - {T2}".into(),
         unit: "C".into(),
         decimals: 2,
     };
-    let (engine, polls) = start_engine(sim_port, vec![calc.clone()]);
+    let (engine, polls) = start_engine_with(sim_port, vec![calc.clone()], p);
 
     // Дать движку цикл опроса.
     std::thread::sleep(Duration::from_millis(400));
