@@ -254,7 +254,8 @@
           </div>
           <div class="slave-bar">
             <label><span data-i="sl_port">Порт</span> <input id="slPort" type="number" min="1" max="65535" value="10502" /></label>
-            <label><span data-i="sl_unit">Slave ID</span> <input id="slUnit" type="number" min="0" max="247" value="1" /></label>
+            <label title="Несколько устройств на одном сервере: 1,2,3 (до 64). На COM-линии — один ID."><span data-i="sl_units">Slave ID</span> <input id="slUnits" type="text" inputmode="numeric" value="1" placeholder="1,2,3" /></label>
+            <label title="Диапазон адресов каждой области: 0..N-1. Адрес за границей → exception 02."><span data-i="sl_area_size">Размер областей</span> <input id="slAreaSize" type="number" min="1" max="65536" value="65536" /></label>
             <label data-it="sl_frames_title" title="TCP — Modbus TCP (MBAP); RTU over TCP — RTU-кадры поверх TCP; Serial RTU — физическая линия COM/RS-485"><span data-i="sl_frames">Транспорт</span>
               <select id="slRtu">
                 <option value="tcp">Modbus TCP (MBAP)</option>
@@ -293,6 +294,7 @@
             <span id="slSerWarn" class="warn" hidden data-i="sl_ser_noports"></span>
           </div>
           <div class="slave-bar">
+            <label title="Какое устройство правим/смотрим в таблице"><span data-i="sl_edit_unit">Устройство</span> <select id="slEditUnit"></select></label>
             <label><span data-i="sl_area">Область</span>
               <select id="slArea">
                 <option value="holding">03 Holding</option>
@@ -363,6 +365,12 @@
         </div>
         <div class="panel">
           <h3 data-i="p_log">Журнал обмена</h3>
+          <div class="log-filter">
+            <label title="Фильтр по коду функции Modbus"><span data-i="lf_func">Функция</span>
+              <select id="logFunc"><option value="" data-i="lf_all">все</option></select></label>
+            <label title="Фильтр по slave/unit ID"><span data-i="lf_unit">Устройство</span>
+              <select id="logUnit"><option value="" data-i="lf_all">все</option></select></label>
+          </div>
           <div id="log" class="log"></div>
         </div>
       </aside>
@@ -436,6 +444,7 @@
 
     <script src="i18n.js"></script>
     <script src="bits.js"></script>
+    <script src="slave-utils.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: node --test (bits.js)
-        run: node --test apps/mbscada/ui/bits.test.cjs
+      - name: node --test (bits.js, slave-utils.js)
+        run: node --test apps/mbscada/ui/bits.test.cjs apps/mbscada/ui/slave-utils.test.cjs
       - name: main.js parses
-        run: node --check apps/mbscada/ui/main.js && node --check apps/mbscada/ui/bits.js
+        run: node --check apps/mbscada/ui/main.js && node --check apps/mbscada/ui/bits.js && node --check apps/mbscada/ui/slave-utils.js

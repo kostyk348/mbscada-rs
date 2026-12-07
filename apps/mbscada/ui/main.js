@@ -899,6 +899,7 @@ function render() {
   renderCalcList();
   renderGrid();
   renderStats();
+  fillLogFilters();
   renderLog();
   updateAlarms();
   renderAlarms();
@@ -1357,9 +1358,27 @@ function renderStats() {
   }
 }
 
+/** Списки значений для фильтров — из того, что реально есть в журнале. */
+function fillLogFilters() {
+  const log = snap ? snap.log : [];
+  const funcs = SlaveUtils.uniqueLogValues(log, "func");
+  const units = SlaveUtils.uniqueLogValues(log, "unit");
+  const f = $("logFunc"), u = $("logUnit");
+  if (f) {
+    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
+    f.value = LOGR.func || "";
+  }
+  if (u) {
+    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
+    u.value = LOGR.unit || "";
+  }
+}
+
 function renderLog() {
   const box = $("log");
-  const log = snap ? snap.log : [];
+  const log = (snap ? snap.log : []).filter((e) => SlaveUtils.logPass(e, LOGR.func, LOGR.unit));
   const ent = (e) => e.time + "\u0001" + e.dir + "\u0001" + e.text;
   const top = log.length ? ent(log[0]) : "";
   if (!LOGR.n) {
@@ -1388,10 +1407,26 @@ function renderLog() {
 function appendLogLine(frag, e) {
   const el = document.createElement("div");
   el.className = "e " + (e.ok ? "" : "bad");
-  el.innerHTML = `<span class="dir">${e.time}</span><span class="dir">${e.dir}</span> ${esc(e.text)}`;
+  const tag = e.func != null
+    ? `<span class="ltag" title="код функции">FC${e.func}</span>${e.unit != null ? `<span class="ltag" title="slave ID">U${e.unit}</span>` : ""}`
+    : "";
+  el.innerHTML = `<span class="dir">${e.time}</span><span class="dir">${e.dir}</span>${tag} ${esc(e.text)}`;
   frag.appendChild(el);
 }
-const LOGR = { n: 0, top: "" };
+const LOGR = { n: 0, top: "", func: "", unit: "" };
+
+function bindLogFilters() {
+  const apply = () => {
+    LOGR.func = ($("logFunc") && $("logFunc").value) || "";
+    LOGR.unit = ($("logUnit") && $("logUnit").value) || "";
+    LOGR.n = 0;      // смена фильтра = полная перерисовка
+    LOGR.top = "";
+    renderLog();
+  };
+  const f = $("logFunc"), u = $("logUnit");
+  if (f) f.onchange = apply;
+  if (u) u.onchange = apply;
+}
 
 function fillSelectors() {
   const conns = cfg.connections;
@@ -1749,10 +1784,13 @@ function wireForms() {
   // Slave-симулятор: старт/стоп + сохранение настроек в проекте.
   const sbs = $("slBtnStart");
   if (sbs) sbs.onclick = slaveStart;
+  bindLogFilters();
+  fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
   if (sbp) sbp.onclick = slaveStop;
   const slaveFields = [
-    ["slPort", "port", Number], ["slUnit", "unit", Number], ["slRtu", "mode", null],
+    ["slPort", "port", Number], ["slUnits", "units", null], ["slAreaSize", "areaSize", Number],
+    ["slEditUnit", "editUnit", Number], ["slRtu", "mode", null],
     ["slArea", "area", null], ["slAddr", "addr", Number], ["slQty", "qty", Number],
     ["slFmt", "fmt", null], ["slGen", "gen", null],
     ["slGenAmp", "genAmp", Number], ["slGenBase", "genBase", Number], ["slGenPeriod", "genPeriod", Number],
@@ -1771,7 +1809,7 @@ function wireForms() {
       }
       // Транспортные параметры применяются только перезапуском: не молчим,
       // а подсказываем это, когда slave уже слушает линию.
-      if (SLV.running && ["port", "unit", "mode"].includes(key)) {
+      if (SLV.running && ["port", "unit", "units", "areaSize", "mode"].includes(key)) {
         footer(t("sl_restart_hint"));
       }
       if (["area", "addr", "qty", "fmt"].includes(key)) {
@@ -2093,13 +2131,17 @@ function batchBitRules() {
 /* The app answers as a Modbus device (mb-sim on a TCP port), so the master
    side (the tables) and the slave side are both local. The register grid
    edits the slave's data model live; the auto-generator animates it. */
-const SLV = { running: false, addr: "", unit: 1, rtu: false, mode: "", clients: 0, gridSig: null, err: "" };
+const SLV = { running: false, addr: "", unit: 1, units: [], editUnit: 1, rtu: false, mode: "", clients: 0, gridSig: null, err: "" };
 
 function slaveCfg() {
   if (!cfg.slave || typeof cfg.slave !== "object") cfg.slave = {};
   const g = cfg.slave;
   if (g.port == null) g.port = 10502;
   if (g.unit == null) g.unit = 1;
+  // Несколько slave-устройств: строка "1,2,3" (v1.9, отзыв пользователей).
+  if (g.units == null || g.units === "") g.units = String(g.unit);
+  if (g.areaSize == null) g.areaSize = 65536;
+  if (g.editUnit == null) g.editUnit = g.unit;
   if (g.rtu == null) g.rtu = false;
   // v1.4: transport mode — migrated from the legacy rtu bool
   if (!g.mode) g.mode = g.rtu ? "rtutcp" : "tcp";
@@ -2123,7 +2165,8 @@ function slaveCfg() {
 function slaveSyncForm() {
   const g = slaveCfg();
   const map = {
-    slPort: "port", slUnit: "unit", slRtu: "mode", slArea: "area", slAddr: "addr",
+    slPort: "port", slUnits: "units", slAreaSize: "areaSize", slEditUnit: "editUnit",
+    slRtu: "mode", slArea: "area", slAddr: "addr",
     slQty: "qty", slFmt: "fmt", slGen: "gen", slGenAmp: "genAmp",
     slGenBase: "genBase", slGenPeriod: "genPeriod",
   };
@@ -2143,6 +2186,16 @@ function slaveSyncForm() {
   if (g.mode === "serial") fillSlaveSerialPorts();
 }
 
+/** Селект «какое устройство правим» — из запущенного банка. */
+function fillSlaveUnitSelect() {
+  const sel = $("slEditUnit");
+  if (!sel) return;
+  const units = SLV.units && SLV.units.length ? SLV.units : [SLV.unit || 1];
+  const cur = String(Number(slaveCfg().editUnit) || SLV.unit || units[0]);
+  sel.innerHTML = units.map((u) => `<option value="${u}">Slave ${u}</option>`).join("");
+  sel.value = units.includes(Number(cur)) ? cur : String(units[0]);
+}
+
 function slaveModeLabel() {
   if (SLV.mode === "serial") return "Serial RTU";
   if (SLV.mode === "rtutcp") return "RTU/TCP";
@@ -2159,7 +2212,8 @@ function renderSlaveStatus() {
       // (мимо него легко пролистнуть, v1.4.3 UX).
       el.innerHTML = `<b class="bad">✗ ${esc(t("sl_start_fail"))}: ${esc(SLV.err)}</b>`;
     } else if (SLV.running) {
-      el.innerHTML = `<b class="good">✓ ${esc(SLV.addr)}</b> · Slave ${esc(String(SLV.unit))} · ${slaveModeLabel()}${SLV.mode === "serial" ? "" : ` · ${esc(t("sl_clients"))}: ${SLV.clients}`}`;
+      const us = SLV.units && SLV.units.length > 1 ? `${t("sl_units_label")} ${SLV.units.join(", ")}` : `Slave ${SLV.unit}`;
+      el.innerHTML = `<b class="good">✓ ${esc(SLV.addr)}</b> · ${esc(us)} · ${slaveModeLabel()}${SLV.mode === "serial" ? "" : ` · ${esc(t("sl_clients"))}: ${SLV.clients}`}`;
     } else {
       const g = slaveCfg();
       const pick = g.mode === "serial" && !g.serial.port
@@ -2179,9 +2233,12 @@ async function slaveStart() {
     const args = {
       port: Math.max(1, Math.min(65535, Number(g.port) || 10502)),
       unit: Math.max(0, Math.min(247, Number(g.unit) || 1)),
+      units: SlaveUtils.parseSlaveUnits(g.units, g.unit),
       mode: g.mode || "tcp",
       serial: null,
     };
+    const sz = SlaveUtils.clampAreaSize(g.areaSize, 65536);
+    args.sizes = { coils: sz, discrete: sz, holding: sz, input: sz };
     if (args.mode === "serial") {
       if (!g.serial.port) { footer(t("sl_ser_pick"), true); return; }
       args.serial = {
@@ -2195,7 +2252,11 @@ async function slaveStart() {
     const st = await invoke("slave_start", args);
     SLV.err = "";
     SLV.running = st.running; SLV.addr = st.addr; SLV.unit = st.unit;
+    SLV.units = Array.isArray(st.units) && st.units.length ? st.units : args.units;
+    SLV.editUnit = SLV.units.includes(Number(g.editUnit)) ? Number(g.editUnit) : SLV.units[0];
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
+    fillSlaveUnitSelect();
+    SLV.gridSig = null;
     renderSlaveStatus();
     footer(t("sl_started") + st.addr);
     slaveReadAndFill();
@@ -2225,6 +2286,10 @@ async function slaveTick() {
   try {
     const st = await invoke("slave_status");
     SLV.running = st.running; SLV.addr = st.addr; SLV.unit = st.unit;
+    if (Array.isArray(st.units) && st.units.join() !== SLV.units.join()) {
+      SLV.units = st.units;
+      fillSlaveUnitSelect();
+    }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     if (SLV.running) { SLV.err = ""; slaveGen(); }
     if (vis) { renderSlaveStatus(); await slaveReadAndFill(); }
@@ -2265,7 +2330,7 @@ function slaveGen() {
       ? (amp > 0 && (v - base) / amp > 0.5 ? 1 : 0)
       : Math.max(0, Math.min(65535, Math.round(v))));
   }
-  invoke("slave_write", { area: g.area, start, values: vals }).catch(() => {});
+  invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, values: vals }).catch(() => {});
 }
 
 async function slaveReadAndFill() {
@@ -2281,7 +2346,7 @@ async function slaveReadAndFill() {
     buildSlaveGrid(body, g, start, qty, isBits);
   }
   try {
-    const regs = await invoke("slave_read", { area: g.area, start, qty });
+    const regs = await invoke("slave_read", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, qty });
     fillSlaveGrid(body, g, start, qty, isBits, regs);
   } catch { /* slave остановили посреди тика */ }
 }
@@ -2301,7 +2366,7 @@ function buildSlaveGrid(body, g, start, qty, isBits) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.onchange = async () => {
-        try { await invoke("slave_write", { area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
+        try { await invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
         catch (e) { footer(String(e), true); }
       };
       valTd.appendChild(cb);

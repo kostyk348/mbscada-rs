@@ -13,6 +13,16 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **Slave panel: several devices and address ranges (UI)** — the simulator panel now
+  takes a list of slave IDs (`1,2,3`, up to 64) and one area size, starts them as a
+  bank, and lets the register editor pick which device it edits; on a COM line the list
+  is rejected with an explanation (a physical line serves one device here).
+- **Raw monitor filters (UI)** — the exchange log has function-code and device selects
+  filled from what is actually in the log, every line shows `FCn`/`Un` tags, and
+  filtering is pure client-side (`ui/slave-utils.js`, 6 node tests).
+- **UI design system pass** — one radius scale (8/6/4), one field/surface/row colour set
+  instead of six near-identical blues, tabular numerals in tables/values/log, fixed-width
+  log columns so lines stop shifting, `:focus-visible` outlines for keyboard use.
 - **Multi-slave simulator with address ranges** (`mb-sim::SimBank`, `mb_sim::DataSizes`):
   one server can now host several slave IDs, each with its own independent data map and
   its own area sizes (as in the paid "Modbus Slave"). An unknown unit stays silent — a
