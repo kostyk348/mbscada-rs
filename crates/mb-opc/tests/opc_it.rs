@@ -187,8 +187,37 @@ fn client_reads_value_quality_status_and_writes_back() {
         .enable_all()
         .build()
         .expect("client runtime");
+    eprintln!(
+        "diag: ns={} srv_nodes={} tags={} calcs={} conns={}",
+        srv.namespace_index(),
+        srv.nodes(),
+        specs.tags.len(),
+        specs.calcs.len(),
+        specs.conns.len()
+    );
     rt.block_on(async move {
         let (session, ev) = client_session(port).await;
+
+        // Диагностика: папка и тег по NodeClass (существование узлов, без
+        // read-callback'ов).
+        let diag = |node: &str| ReadValueId {
+            node_id: NodeId::new(ns, node),
+            attribute_id: AttributeId::NodeClass as u32,
+            index_range: NumericRange::None,
+            data_encoding: Default::default(),
+        };
+        let vals = session
+            .read(
+                &[diag("mbscada"), diag("p1"), diag("p1_0")],
+                TimestampsToReturn::Both,
+                0.0,
+            )
+            .await
+            .expect("diag read");
+        eprintln!(
+            "diag: folder={:?} poll_folder={:?} tag={:?}",
+            vals[0].status, vals[1].status, vals[2].status
+        );
 
         // 1. Значение тега приходит из движка (150), качество Good.
         let vals = session
