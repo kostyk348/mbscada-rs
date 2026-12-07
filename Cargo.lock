@@ -2005,6 +2005,7 @@ name = "mb-engine"
 version = "1.8.0"
 dependencies = [
  "mb-format",
+ "mb-mqtt",
  "mb-proto",
  "mb-sim",
  "serde",
@@ -2014,6 +2015,10 @@ dependencies = [
 
 [[package]]
 name = "mb-format"
+version = "1.8.0"
+
+[[package]]
+name = "mb-mqtt"
 version = "1.8.0"
 
 [[package]]

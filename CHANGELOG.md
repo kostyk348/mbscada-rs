@@ -13,6 +13,14 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **MQTT publishing built into the app** (`mb-mqtt` crate, zero dependencies): a minimal
+  MQTT 3.1.1 publisher (CONNECT/CONNACK, PUBLISH QoS 0, PINGREQ, DISCONNECT) publishes a
+  tag's scaled value to `<prefix>/<poll>/<addr>` **only when it changes**, so a quiet
+  process does not flood the broker. The engine owns the publisher (survives broker
+  outages: values are dropped, polling never blocks), and the app has a "Публикация MQTT"
+  panel (broker, port, topic prefix, live status: connected / published / dropped / last
+  error). 7 crate tests incl. a real TCP round-trip against a mock broker, plus an
+  end-to-end engine test proving change-only behaviour.
 - **On-disk trend archive** (`mb-engine::archive`): values are no longer live-only —
   every successful poll appends `(ts, poll, addr, scaled value)` to a ring buffer and an
   append-only file (`"MBARC 1"` header + 18-byte records, torn tail dropped on load,

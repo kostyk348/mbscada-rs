@@ -31,3 +31,11 @@ pub use import::{import_paths, ImportResult};
 pub use model::{func_is_read, AlarmSpec, ComputedTag, ConnKind, Connection, Poll, SerialCfg};
 pub use rules::{branch_count, first_matching, Cond, Rule, Severity, MAX_BRANCHES};
 pub use transport::{open_transport, Transport};
+
+/// MQTT-публикатор: свой минимальный клиент (ноль зависимостей), реэкспорт.
+pub use mb_mqtt::{MqttClient, MqttConfig as MqttCfg, Publisher as MqttPublisher};
+pub use engine::MqttStatus;
+/// Прямой доступ к модулю MQTT (коды CONNACK и кодировщики пакетов).
+pub mod mqtt {
+    pub use mb_mqtt::*;
+}

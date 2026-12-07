@@ -5,6 +5,7 @@ members = [
     "crates/mb-proto",
     "crates/mb-sim",
     "crates/mb-engine",
+    "crates/mb-mqtt",
     "crates/mb-opc",
     "apps/mbscada/src-tauri",
 ]
@@ -13,6 +14,7 @@ default-members = [
     "crates/mb-proto",
     "crates/mb-sim",
     "crates/mb-engine",
+    "crates/mb-mqtt",
     "crates/mb-opc",
 ]
 

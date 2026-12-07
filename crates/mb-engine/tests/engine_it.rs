@@ -261,6 +261,7 @@ fn computed_tags_evaluate_from_labels_and_aliases() {
         archive_path: None,
         archive_points: 0,
         archive_rotate_bytes: 64 * 1024 * 1024,
+    mqtt: None,
     });
     std::thread::sleep(Duration::from_millis(400));
     let snap = eng.snapshot();
@@ -302,6 +303,7 @@ fn event_log_file_receives_journal_lines() {
         archive_path: None,
         archive_points: 0,
         archive_rotate_bytes: 64 * 1024 * 1024,
+    mqtt: None,
     });
     std::thread::sleep(Duration::from_millis(500));
     drop(eng); // flushes the "движок остановлен" line
@@ -422,6 +424,7 @@ fn trend_archive_records_polls_and_exports_csv() {
         archive_path: None,
         archive_points: 500,
         archive_rotate_bytes: 1 << 20,
+    mqtt: None,
     });
     assert!(eng.archive_enabled(), "архив включён при archive_points > 0");
 
@@ -472,11 +475,92 @@ fn archive_off_by_default() {
         archive_path: None,
         archive_points: 0,
         archive_rotate_bytes: 0,
+    mqtt: None,
     });
     std::thread::sleep(Duration::from_millis(300));
     assert!(!eng.archive_enabled(), "по умолчанию архив выключен");
     assert_eq!(eng.archive_len(1, 0), 0);
     assert!(eng.archive_query(1, 0, 0, u64::MAX, 100).is_empty());
     assert!(eng.archive_csv(None, 0, u64::MAX).is_empty());
+    server.stop();
+}
+
+#[test]
+fn mqtt_publishes_changes_only() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    // Мини-брокер: CONNACK, затем собирает PUBLISH-пакеты.
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let mqtt_port = l.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        let read_packet = |s: &mut std::net::TcpStream| -> Option<Vec<u8>> {
+            let mut head = [0u8; 1];
+            s.read_exact(&mut head).ok()?;
+            let mut len = 0usize;
+            let mut shift = 0;
+            loop {
+                let mut b = [0u8; 1];
+                s.read_exact(&mut b).ok()?;
+                len |= ((b[0] & 0x7F) as usize) << shift;
+                shift += 7;
+                if b[0] & 0x80 == 0 { break; }
+            }
+            let mut body = vec![0u8; len];
+            s.read_exact(&mut body).ok()?;
+            Some(body)
+        };
+        let _connect = read_packet(&mut s);
+        s.write_all(&[0x20, 0x02, 0x00, 0x00]).unwrap();
+        // Собираем всё, что клиент опубликует, пока тест не закроет соединение.
+        while let Some(body) = read_packet(&mut s) {
+            let text = String::from_utf8_lossy(&body).to_string();
+            if tx.send(text).is_err() { break; }
+        }
+    });
+
+    let server = serve(seeded(), "127.0.0.1:0").expect("bind sim");
+    let eng = Engine::start_with(EngineCfg {
+        connections: vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        polls: vec![poll("c1")],
+        rules: vec![],
+        computed: vec![],
+        log_path: None,
+        archive_path: None,
+        archive_points: 0,
+        archive_rotate_bytes: 0,
+        mqtt: Some(mb_engine::MqttCfg {
+            host: "127.0.0.1".into(),
+            port: mqtt_port,
+            client_id: "test".into(),
+            keepalive_s: 30,
+            topic_prefix: "plant".into(),
+            timeout_ms: 1000,
+        }),
+    });
+    std::thread::sleep(Duration::from_millis(500));
+
+    assert!(eng.mqtt_status().enabled, "MQTT включён");
+    assert!(eng.mqtt_status().connected, "подключение к брокеру установлено");
+
+    // Первый опрос публикует все изменённые (то есть все) строки.
+    let mut got: Vec<String> = Vec::new();
+    while let Ok(t) = rx.recv_timeout(Duration::from_millis(300)) {
+        got.push(t);
+    }
+    assert!(!got.is_empty(), "публикации пришли");
+    assert!(got.iter().any(|t| t.contains("plant/1/0")), "топик значения: {got:?}");
+    assert!(got.iter().any(|t| t.contains("150")), "значение 150 опубликовано: {got:?}");
+
+    // Значения не меняются → второй опрос ничего нового не шлёт.
+    let before = eng.mqtt_status().published;
+    std::thread::sleep(Duration::from_millis(400));
+    let after = eng.mqtt_status().published;
+    assert_eq!(before, after, "публикация только по изменению: {before} -> {after}");
+
     server.stop();
 }

@@ -40,6 +40,16 @@ pub struct ConnStats {
     pub retries: u64,
 }
 
+/// Состояние MQTT-публикатора для UI.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct MqttStatus {
+    pub enabled: bool,
+    pub connected: bool,
+    pub published: u64,
+    pub dropped: u64,
+    pub last_error: String,
+}
+
 /// Per-poll diagnostics (success/error counters).
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct PollStats {
@@ -154,6 +164,8 @@ pub struct EngineCfg {
     pub archive_points: usize,
     /// Rotate the archive file when it grows beyond this many bytes.
     pub archive_rotate_bytes: u64,
+    /// MQTT-публикатор значений (None = выключен).
+    pub mqtt: Option<crate::MqttCfg>,
 }
 
 // ------------------------------------------------------------------ inner
@@ -189,6 +201,10 @@ struct Inner {
     /// Архив трендов (None = выключен). Своя Mutex: запись точки не должна
     /// ждать снапшота UI и наоборот.
     archive: Option<Arc<Mutex<crate::archive::Archive>>>,
+    /// MQTT: публикуем значения только при изменении (без болтовни в сеть).
+    mqtt: Option<Arc<Mutex<crate::MqttPublisher>>>,
+    /// Последнее опубликованное значение по (poll, addr).
+    mqtt_last: HashMap<(u32, u16), f64>,
 }
 
 pub struct Engine {
@@ -260,6 +276,7 @@ impl Engine {
             archive_path: None,
             archive_points: 0,
             archive_rotate_bytes: 64 * 1024 * 1024,
+            mqtt: None,
         })
     }
 
@@ -297,6 +314,10 @@ impl Engine {
             (None, pts) if pts > 0 => Some(Arc::new(Mutex::new(crate::archive::Archive::memory(pts)))),
             _ => None,
         };
+        let mqtt = cfg
+            .mqtt
+            .clone()
+            .map(|c| Arc::new(Mutex::new(crate::MqttPublisher::new(c))));
         let computed = compile_computed(cfg.computed);
         let inner = Arc::new(Mutex::new(Inner {
             connections: conn_map,
@@ -313,6 +334,8 @@ impl Engine {
             log_file,
             alarm_gates: HashMap::new(),
             archive,
+            mqtt,
+            mqtt_last: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -451,6 +474,21 @@ impl Engine {
         let Some(a) = self.archive_arc() else { return Vec::new() };
         let Ok(g) = a.lock() else { return Vec::new() };
         g.series_keys()
+    }
+
+    /// Состояние MQTT-публикатора (для панели настроек и диагностики).
+    pub fn mqtt_status(&self) -> MqttStatus {
+        let Some(m) = self.inner.lock().ok().and_then(|g| g.mqtt.clone()) else {
+            return MqttStatus::default();
+        };
+        let Ok(p) = m.lock() else { return MqttStatus::default() };
+        MqttStatus {
+            enabled: true,
+            connected: p.connected(),
+            published: p.published,
+            dropped: p.dropped,
+            last_error: p.last_error.clone(),
+        }
     }
 
     /// Сырой монитор с фильтрацией: `func` — код функции Modbus, `unit` — slave ID.
@@ -905,6 +943,8 @@ fn conn_loop(
     // Архив на весь цикл: Arc снимаем один раз, чтобы не брать inner-lock
     // внутри inner-lock (иначе возможен дедлок при будущих вызовах).
     let archive = inner.lock().ok().and_then(|g| g.archive.clone());
+    // MQTT-публикатор тоже снимаем один раз: сеть не под inner-локом.
+    let mqtt = inner.lock().ok().and_then(|g| g.mqtt.clone());
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -1065,7 +1105,23 @@ fn conn_loop(
                             }
                         }
                     }
+                    // Куда публиковать: значения, изменившиеся с прошлого опроса.
+                    let mut mqtt_out: Vec<(u16, f64)> = Vec::new();
                     if let Ok(mut g) = inner.lock() {
+                        if g.mqtt.is_some() {
+                            for r in &rows {
+                                let key = (poll.id, r.addr);
+                                let changed = g
+                                    .mqtt_last
+                                    .get(&key)
+                                    .map(|prev| (prev - r.scaled).abs() > 1e-9)
+                                    .unwrap_or(true);
+                                if changed {
+                                    mqtt_out.push((r.addr, r.scaled));
+                                    g.mqtt_last.insert(key, r.scaled);
+                                }
+                            }
+                        }
                         g.rows.insert(poll.id, rows);
                         g.poll_ms.insert(poll.id, dt);
                         let ps = g.poll_stats.entry(poll.id).or_default();
@@ -1083,6 +1139,15 @@ fn conn_loop(
                             };
                             s.online = true;
                             s.last_ok_ts = ts;
+                        }
+                    }
+                    if !mqtt_out.is_empty() {
+                        if let Some(m) = mqtt.as_ref() {
+                            if let Ok(mut pubr) = m.lock() {
+                                for (addr, v) in &mqtt_out {
+                                    pubr.publish_value(poll.id, *addr, *v);
+                                }
+                            }
                         }
                     }
                     backoff.reset();
