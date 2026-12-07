@@ -7,24 +7,25 @@
   margin-top: 2px;
 }
 .bitstrip .bit {
+  font-family: var(--mono);
   font-size: 10px;
   line-height: 14px;
   padding: 0 5px;
-  border-radius: 3px;
-  border: 1px solid #334155;
-  color: #64748b;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  color: var(--faint);
   background: transparent;
   cursor: default;
 }
 .bitstrip .bit.on {
-  color: #0f172a;
-  background: #22c55e;
-  border-color: #16a34a;
+  color: var(--accent-fg);
+  background: var(--ok);
+  border-color: var(--ok);
 }
 
 /* Панель битов слова в форме правил. */
 #bitPanel {
-  border-top: 1px solid #1e293b;
+  border-top: 1px solid var(--line);
   margin-top: 8px;
   padding-top: 6px;
 }
@@ -50,17 +51,19 @@
 .bprow .bpn {
   width: 22px;
   text-align: right;
-  color: #94a3b8;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
 }
 .bpdot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   flex: none;
-  border: 1px solid #334155;
+  border: 1px solid var(--line-strong);
 }
 .bpdot.off { background: transparent; }
-.bpdot.on { background: #22c55e; border-color: #16a34a; }
+.bpdot.on { background: var(--ok); border-color: var(--ok); }
 .bprow .bpname {
   flex: 1;
   min-width: 0;

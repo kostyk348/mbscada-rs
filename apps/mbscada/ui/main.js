@@ -14,6 +14,20 @@ let editingCalc = null;
 let guideKey = "";
 const $ = (id) => document.getElementById(id);
 
+/* Инлайновые иконки (спрайт в index.html): JS-генерируемый HTML не должен
+   пользоваться эмодзи — только те же 16px штриховые SVG, что и в тулбаре. */
+const ICO = {
+  edit: '<svg class="ic sm"><use href="#i-edit"/></svg>',
+  x: '<svg class="ic sm"><use href="#i-x"/></svg>',
+  plus: '<svg class="ic sm"><use href="#i-plus"/></svg>',
+  play: '<svg class="ic"><use href="#i-play"/></svg>',
+  stop: '<svg class="ic"><use href="#i-stop"/></svg>',
+  table: '<svg class="ic"><use href="#i-table"/></svg>',
+  warn: '<svg class="alflag"><use href="#i-warn"/></svg>',
+  sound: '<svg class="ic sm"><use href="#i-sound"/></svg>',
+  mute: '<svg class="ic sm"><use href="#i-mute"/></svg>',
+};
+
 const FUNC = { 1: "01 Coils", 2: "02 Discr", 3: "03 Holding", 4: "04 Input" };
 const FMTL = { u16: "u16", i16: "i16", hex: "hex16", bin: "bin16", ascii16: "ascii16",
   u16_swapped: "u16 swp", u32: "u32", i32: "i32", hex32: "hex32",
@@ -222,7 +236,7 @@ function csvBtnState() {
   const b = $("csvBtn");
   if (!b) return;
   const on = csvEnabled();
-  b.textContent = on ? "■ CSV" : "CSV";
+  b.innerHTML = (on ? ICO.stop : ICO.table) + "<span>CSV</span>";
   b.classList.toggle("accent", on);
 }
 
@@ -307,8 +321,8 @@ function renderCalcList() {
     const el = document.createElement("div");
     el.className = "item" + (editingCalc === c ? " editing" : "");
     el.innerHTML = `<span class="grow"><b>${esc(c.name)}</b> <span class="sub">${esc(c.expr)}${c.unit ? " · " + esc(c.unit) : ""}</span></span>`;
-    el.appendChild(miniBtn("✎", () => editCalc(c)));
-    el.appendChild(miniBtn("✕", () => {
+    el.appendChild(miniBtn(ICO.edit, () => editCalc(c)));
+    el.appendChild(miniBtn(ICO.x, () => {
       if (editingCalc === c) endCalcEdit();
       cfg.computed.splice(i, 1);
       apply();
@@ -639,7 +653,7 @@ function renderWatch() {
         apply();
       }, t("m_save"));
     };
-    el.appendChild(miniBtn("✕", (ev) => { ev.stopPropagation(); watchRemove(it); }));
+    el.appendChild(miniBtn(ICO.x, (ev) => { ev.stopPropagation(); watchRemove(it); }));
     list.appendChild(el);
   }
 }
@@ -806,7 +820,7 @@ async function refreshPorts() {
 }
 
 // Fill the slave panel's COM-port select from the shared port list.
-// `rescan` forces a fresh probe of the OS ports (⟳ button).
+// `rescan` forces a fresh probe of the OS ports (refresh button).
 async function fillSlaveSerialPorts(rescan) {
   const sel = $("slSerPort");
   if (!sel) return;
@@ -985,8 +999,8 @@ function renderConnList() {
     const el = document.createElement("div");
     el.className = "item" + (editingConn === c ? " editing" : "");
     el.innerHTML = `<span class="grow"><b>${esc(c.name)}</b> <span class="sub">${esc(describe(c))}</span></span>`;
-    el.appendChild(miniBtn("✎", () => editConn(c)));
-    el.appendChild(miniBtn("✕", () => {
+    el.appendChild(miniBtn(ICO.edit, () => editConn(c)));
+    el.appendChild(miniBtn(ICO.x, () => {
       if (editingConn === c) { endConnEdit(); resetConnForm(); }
       cfg.connections.splice(i, 1);
       apply();
@@ -1008,8 +1022,8 @@ function renderPollList() {
     const bound = cfg.connections.some((c) => c.id === p.conn_id);
     const slave = p.slave ? `slave ${p.slave}` : t("slave_from_conn");
     el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">${FUNC[p.func] || p.func} @${p.raw_start != null ? p.raw_start : p.start}×${p.qty} · ${slave} · ${FMTL[p.fmt] || p.fmt} · ${p.scan_ms}${t("ms")}${bound ? "" : ' · <span class="bad">' + esc(t("no_conn")) + "</span>"}</span></span>`;
-    el.appendChild(miniBtn("✎", () => editPoll(p)));
-    el.appendChild(miniBtn("✕", () => {
+    el.appendChild(miniBtn(ICO.edit, () => editPoll(p)));
+    el.appendChild(miniBtn(ICO.x, () => {
       if (editingPoll === p) { endPollEdit(); }
       cfg.polls.splice(i, 1);
       apply();
@@ -1036,14 +1050,14 @@ function renderRuleList() {
     const el = document.createElement("div");
     el.className = "item" + (editingRule === r ? " editing" : "");
     const sw = document.createElement("span");
-    sw.style.cssText = `width:13px;height:13px;border-radius:3px;border:1px solid #334155;background:${r.bg || "transparent"}`;
+    sw.className = "rswatch"; sw.style.background = r.bg || "transparent";
     el.appendChild(sw);
     const poll = findCfgPoll(r.poll);
     const addr = poll ? (poll.start || 0) + r.offset * stepOf(poll.fmt) : r.offset;
     const name = poll ? regLabel(poll, addr) : `poll ${r.poll}`;
-    el.insertAdjacentHTML("beforeend", `<span class="grow"><b>№${r._ord}/32 ${esc(name)}</b> <span class="sub">${condText(r.cond, bitLabelsOf(cfg, r.poll, r.offset))}${r.text ? " · ⌨" + esc(r.text) : ""}${r.severity ? " · ⚠" + r.severity : ""}${r.blink ? " · " + t("blinking") : ""}</span></span>`);
-    el.appendChild(miniBtn("✎", () => editRule(r)));
-    el.appendChild(miniBtn("✕", () => {
+    el.insertAdjacentHTML("beforeend", `<span class="grow"><b>№${r._ord}/32 ${esc(name)}</b> <span class="sub">${condText(r.cond, bitLabelsOf(cfg, r.poll, r.offset))}${r.text ? " · «" + esc(r.text) + "»" : ""}${r.severity ? " · " + esc(r.severity) : ""}${r.blink ? " · " + t("blinking") : ""}</span></span>`);
+    el.appendChild(miniBtn(ICO.edit, () => editRule(r)));
+    el.appendChild(miniBtn(ICO.x, () => {
       if (editingRule === r) endRuleEdit();
       cfg.rules.splice(i, 1);
       apply();
@@ -1155,7 +1169,7 @@ function buildGrid(grid) {
   const computed = (snap && snap.computed) || [];
   if (computed.length) grid.appendChild(computedCard(computed));
   const polls = snap && snap.polls.length ? snap.polls : cfg.polls.map((p) => ({ ...p, rows: [], last_poll_ms: 0 }));
-  if (!polls.length) { if (!computed.length) grid.innerHTML = `<div class="empty" style="padding:30px">${esc(t("grid_empty"))}</div>`; return; }
+  if (!polls.length) { if (!computed.length) grid.innerHTML = `<div class="empty pad">${esc(t("grid_empty"))}</div>`; return; }
   const cfgById = {};
   cfg.polls.forEach((q) => { cfgById[q.id] = q; });
   for (const p of polls) {
@@ -1210,7 +1224,7 @@ function buildGrid(grid) {
       tr.className = "row" + (r.blink ? " blink" : "");
       tr.dataset.key = rowKey;
       const mode = dispModeOf(p.id, r.addr);
-      const alarm = r.alarm_level && r.alarm_level !== "ok" ? "⚠ " + esc(r.alarm_msg || r.alarm_level) : "";
+      const alarm = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
       const spark = sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
       tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td>${esc(r.name)}</td>
         <td class="mono"><b>${esc(rowDispText(cfgById[p.id] || p, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
@@ -1296,7 +1310,7 @@ function updateGridTick() {
       }
       cell.q.textContent = r.quality;
       cell.q.className = r.quality;
-      cell.al.textContent = r.alarm_level && r.alarm_level !== "ok" ? "⚠ " + (r.alarm_msg || r.alarm_level) : "";
+      cell.al.innerHTML = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
     }
     if (rec.stat) rec.stat.textContent = p.last_poll_ms ? p.last_poll_ms.toFixed(1) + " " + t("ms") : "";
   }
@@ -1316,7 +1330,7 @@ function updateComputedTick() {
   for (const c of computed) {
     const ref = cc.rows.get(c.name);
     if (!ref) continue;
-    ref.val.innerHTML = `${esc(c.display)}${c.ok ? "" : ' <span class="calc-err">⚠</span>'}`;
+    ref.val.innerHTML = `${esc(c.display)}${c.ok ? "" : ' <span class="calc-err">' + ICO.warn + '</span>'}`;
     ref.expr.innerHTML = `${esc(c.expr)}${c.ok ? "" : " — " + esc(c.err)}`;
     ref.expr.className = "mono " + (c.ok ? "sub" : "calc-err");
     ref.tr.title = c.ok ? "" : (c.err || "");
@@ -1342,7 +1356,7 @@ function computedCard(computed) {
     tr.className = "calc-row";
     if (!c.ok) tr.title = c.err || "";
     tr.innerHTML = `<td><b>${esc(c.name)}</b></td>
-      <td class="mono"><b>${esc(c.display)}</b>${c.ok ? "" : ' <span class="calc-err">⚠</span>'}</td>
+      <td class="mono"><b>${esc(c.display)}</b>${c.ok ? "" : ' <span class="calc-err">' + ICO.warn + '</span>'}</td>
       <td>${esc(c.unit || "")}</td>
       <td class="mono ${c.ok ? "sub" : "calc-err"}">${esc(c.expr)}${c.ok ? "" : " — " + esc(c.err)}</td>`;
     rec.rows.set(c.name, { tr, val: tr.children[1], expr: tr.children[3] });
@@ -1776,11 +1790,11 @@ function wireForms() {
   // Панель аварий: звук, квитирование, история, вкладки.
   const bs = $("btnAlarmSound");
   if (bs) {
-    bs.textContent = AL.sound ? "🔊" : "🔇";
+    bs.innerHTML = AL.sound ? ICO.sound : ICO.mute;
     bs.onclick = () => {
       AL.sound = !AL.sound;
       localStorage.setItem("mbscada.alSound", AL.sound ? "1" : "0");
-      bs.textContent = AL.sound ? "🔊" : "🔇";
+      bs.innerHTML = AL.sound ? ICO.sound : ICO.mute;
       if (AL.sound) beep();
     };
   }
@@ -2509,7 +2523,7 @@ function condText(c, labels) {
     default: return c.kind;
   }
 }
-function miniBtn(txt, fn) { const b = document.createElement("button"); b.className = "mini"; b.textContent = txt; b.onclick = fn; return b; }
+function miniBtn(html, fn) { const b = document.createElement("button"); b.className = "mini"; b.innerHTML = html; b.onclick = fn; return b; }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function footer(text, bad) { const b = $("errbar"); b.className = "errbar" + (bad ? " bad" : ""); b.textContent = text; }
 
@@ -2640,7 +2654,7 @@ function buildWidget(canvas, w) {
   }
   const del = document.createElement("div");
   del.className = "wdel";
-  del.textContent = "✕";
+  del.innerHTML = ICO.x;
   del.onclick = (ev) => {
     ev.stopPropagation();
     cfg.mimic = cfg.mimic.filter((x) => x.id !== w.id);

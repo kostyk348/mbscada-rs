@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "mb-engine"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "mb-format",
  "mb-mqtt",
@@ -2333,15 +2333,15 @@ dependencies = [
 
 [[package]]
 name = "mb-format"
-version = "1.9.0"
+version = "1.10.0"
 
 [[package]]
 name = "mb-mqtt"
-version = "1.9.0"
+version = "1.10.0"
 
 [[package]]
 name = "mb-opc"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "async-opcua",
  "mb-engine",
@@ -2353,11 +2353,11 @@ dependencies = [
 
 [[package]]
 name = "mb-proto"
-version = "1.9.0"
+version = "1.10.0"
 
 [[package]]
 name = "mb-sim"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "mb-proto",
  "serialport",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "mbscada"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "mb-engine",
  "mb-format",
