@@ -295,7 +295,7 @@ impl OpcServer {
             .map_err(|e| format!("OPC UA: tokio-рантайм не создан: {e}"))?;
         // Guard входит в контекст только на время построения: он не Send,
         // а рантайм должен переехать в рабочий поток.
-        let (server, handle, nodes) = {
+        let (server, handle, nodes, ns) = {
             let _enter = rt.enter();
             let pki = std::env::temp_dir().join("mbscada-opc-pki");
             let _ = std::fs::create_dir_all(&pki);
@@ -330,12 +330,12 @@ impl OpcServer {
             let nodes = {
                 let mut asp = nm.address_space().write();
                 asp.add_folder(&root, "mbSCADA", "mbSCADA", &objects);
-                let n = add_tag_nodes(&mut asp, &ns, &root, engine.clone(), &specs);
-                let n = n + add_calc_nodes(&mut asp, &ns, &root, engine.clone(), &specs);
-                let n = n + add_status_nodes(&mut asp, &ns, &root, engine.clone(), &specs);
+                let n = add_tag_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
+                let n = n + add_calc_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
+                let n = n + add_status_nodes(&mut asp, &nm, &ns, &root, engine.clone(), &specs);
                 n
             };
-            (server, handle, nodes)
+            (server, handle, nodes, ns)
         };
 
         let thread = std::thread::Builder::new()
@@ -457,7 +457,10 @@ fn add_tag_nodes(
                         return StatusCode::BadTypeMismatch;
                     };
                     match variant_to_scaled(&v) {
-                        Some(scaled) => write_tag_value(&eng, &spec, scaled).unwrap_or_else(|e| e),
+                        Some(scaled) => match write_tag_value(&eng, &spec, scaled) {
+                            Ok(()) => StatusCode::Good,
+                            Err(s) => s,
+                        },
                         None => StatusCode::BadTypeMismatch,
                     }
                 });
@@ -607,6 +610,7 @@ pub fn check_port_free(host: &str, port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mb_engine::ConnKind;
 
     #[test]
     fn parse_listen_forms() {
@@ -692,7 +696,7 @@ mod tests {
         p.func = 4;
         let mut off = poll(6, "Off", 0, 2);
         off.enabled = false;
-        let tags = tags_from_polls(&[&p, &off][..], &[]);
+        let tags = tags_from_polls(&[p, off][..], &[]);
         assert_eq!(tags.len(), 2);
         assert!(tags.iter().all(|t| !t.writable), "FC4 только чтение");
     }
@@ -704,7 +708,7 @@ mod tests {
         let conns = [Connection {
             id: "c1".into(),
             name: "c1".into(),
-            kind: Default::default(),
+            kind: ConnKind::Tcp,
             host: "127.0.0.1".into(),
             port: 502,
             serial: Default::default(),
@@ -738,7 +742,7 @@ mod tests {
     fn encode_word_orders_and_clamps() {
         assert_eq!(encode_word(-5.0, Fmt::I16), 65531); // дополнительный код
         assert_eq!(encode_word(300.0, Fmt::I16), 300);
-        assert_eq!(encode_word(0x3412_f64, Fmt::U16Swapped), 0x1234);
+        assert_eq!(encode_word(13330.0, Fmt::U16Swapped), 0x1234); // 13330 = 0x3412
         assert_eq!(encode_word(70000.0, Fmt::U16), 65535, "насыщение вместо переполнения");
         assert_eq!(encode_word(3.6, Fmt::U16), 4, "округление");
     }
