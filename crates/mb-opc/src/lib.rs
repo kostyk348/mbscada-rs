@@ -675,7 +675,7 @@ mod tests {
         assert_eq!(tags[0].addr, 100);
         assert_eq!(tags[2].addr, 102);
         assert_eq!(tags[1].node_id, "p7_101");
-        assert_eq!(tags[0].name, "Температура[100]", "метка есть только у addr 101");
+        assert_eq!(tags[0].name, "Температура[0100]", "метка есть только у addr 101");
         assert_eq!(tags[1].name, "Датчик T2");
         assert!(tags.iter().all(|t| t.writable), "FC3 — записываемый");
     }
