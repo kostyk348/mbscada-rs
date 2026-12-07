@@ -730,6 +730,35 @@ async function boot() {
   }
 }
 
+/** Настройки MQTT в проекте (дефолты при первом запуске). */
+function mqttCfg() {
+  if (!cfg.mqtt || typeof cfg.mqtt !== "object") cfg.mqtt = {};
+  const g = cfg.mqtt;
+  if (g.enabled == null) g.enabled = false;
+  if (!g.host) g.host = "127.0.0.1";
+  if (g.port == null) g.port = 1883;
+  if (!g.client_id) g.client_id = "mbscada";
+  if (!g.topic_prefix) g.topic_prefix = "mbscada";
+  return g;
+}
+
+/** Показать состояние публикатора в панели MQTT. */
+function mqttRenderStatus(st) {
+  const el = $("mqStatus");
+  if (!el) return;
+  if (!st || !st.enabled) {
+    el.textContent = t("mq_off_hint");
+    return;
+  }
+  const parts = [
+    st.connected ? `● ${t("mq_connected")}` : `○ ${t("mq_disconnected")}`,
+    `${t("mq_published")}: ${st.published}`,
+  ];
+  if (st.dropped) parts.push(`${t("mq_dropped")}: ${st.dropped}`);
+  if (st.last_error) parts.push(st.last_error);
+  el.textContent = parts.join(" · ");
+}
+
 // Restores persisted UI-driven state: CSV archive resume + logging fields +
 // suggested file locations (app data dir).
 async function loadUiState() {
@@ -742,6 +771,11 @@ async function loadUiState() {
       $("logEnabled").checked = true;
       $("logPath").value = cfg.logfile.path;
     }
+    const mq = mqttCfg();
+    $("mqEnabled").checked = !!mq.enabled;
+    $("mqHost").value = mq.host;
+    $("mqPort").value = mq.port;
+    $("mqPrefix").value = mq.topic_prefix;
     $("archAll").checked = !!cfg.archive.all_values;
     $("archPeriod").value = cfg.archive.interval_s || 5;
     if (csvEnabled()) {
@@ -887,6 +921,7 @@ async function refresh() {
     render();
     slaveTick();
     tourTick();
+    mqttTick();
   } catch (e) { footer(t("err_prefix") + e, true); }
 }
 
@@ -1428,6 +1463,16 @@ function bindLogFilters() {
   if (u) u.onchange = apply;
 }
 
+/** Тик MQTT-статуса: брокер может быть недоступен — не спамим ошибками. */
+async function mqttTick() {
+  if (!hasTauri) return;
+  const g = cfg.mqtt;
+  if (!g || !g.enabled) return;
+  try {
+    mqttRenderStatus(await invoke("mqtt_status"));
+  } catch { /* старая сборка без команды */ }
+}
+
 function fillSelectors() {
   const conns = cfg.connections;
   const pConn = $("pConn");
@@ -1886,6 +1931,23 @@ function wireForms() {
     footer(le.checked ? tfmt("log_on", { path: cfg.logfile.path }) : t("log_off"));
   };
   if (lp) lp.onchange = () => { cfg.logfile.path = lp.value.trim(); apply(); };
+  // MQTT-публикатор: настройки применяются перезапуском опроса.
+  const me = $("mqEnabled"), mh = $("mqHost"), mp = $("mqPort"), mx = $("mqPrefix");
+  if (me) me.onchange = async () => {
+    const g = mqttCfg();
+    g.enabled = me.checked;
+    await apply();
+    footer(me.checked ? t("mq_on") : t("mq_off"));
+  };
+  if (mh) mh.onchange = () => { mqttCfg().host = mh.value.trim() || "127.0.0.1"; apply(); };
+  if (mp) mp.onchange = () => {
+    const g = mqttCfg();
+    g.port = Math.max(1, Math.min(65535, Number(mp.value) || 1883));
+    mp.value = g.port;
+    apply();
+  };
+  if (mx) mx.onchange = () => { mqttCfg().topic_prefix = mx.value.trim() || "mbscada"; apply(); };
+
   const aa = $("archAll"), ap = $("archPeriod");
   if (aa) aa.onchange = () => { cfg.archive.all_values = aa.checked; apply(); };
   if (ap) ap.onchange = () => { cfg.archive.interval_s = Math.max(1, Number(ap.value) || 5); ap.value = cfg.archive.interval_s; apply(); };

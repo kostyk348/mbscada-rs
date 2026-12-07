@@ -1,0 +1,10 @@
+[package]
+name = "mb-mqtt"
+description = "Минимальный MQTT 3.1.1 издатель для mbSCADA: публикация значений тегов на брокер (ноль зависимостей)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]

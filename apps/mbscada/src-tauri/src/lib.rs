@@ -24,6 +24,48 @@ struct Cfg {
     logfile: LogCfg,
     #[serde(default)]
     archive: ArchiveCfg,
+    #[serde(default)]
+    mqtt: MqttCfgDto,
+}
+
+/// Настройки MQTT-публикатора (отзыв: «MQTT в базовой программе»).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MqttCfgDto {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default = "def_mqtt_host")]
+    host: String,
+    #[serde(default = "def_mqtt_port")]
+    port: u16,
+    #[serde(default = "def_mqtt_client")]
+    client_id: String,
+    #[serde(default = "def_mqtt_prefix")]
+    topic_prefix: String,
+}
+
+fn def_mqtt_host() -> String {
+    "127.0.0.1".into()
+}
+fn def_mqtt_port() -> u16 {
+    1883
+}
+fn def_mqtt_client() -> String {
+    "mbscada".into()
+}
+fn def_mqtt_prefix() -> String {
+    "mbscada".into()
+}
+
+impl Default for MqttCfgDto {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: def_mqtt_host(),
+            port: def_mqtt_port(),
+            client_id: def_mqtt_client(),
+            topic_prefix: def_mqtt_prefix(),
+        }
+    }
 }
 
 /// Engine event log (journal) file settings.
@@ -563,7 +605,31 @@ fn restart(state: &AppState) {
         archive_path,
         archive_points,
         archive_rotate_bytes: 64 * 1024 * 1024,
+        mqtt: if cfg.mqtt.enabled {
+            Some(mb_engine::MqttCfg {
+                host: cfg.mqtt.host.trim().to_string(),
+                port: cfg.mqtt.port.max(1),
+                client_id: cfg.mqtt.client_id.trim().to_string(),
+                keepalive_s: 30,
+                topic_prefix: cfg.mqtt.topic_prefix.trim().to_string(),
+                timeout_ms: 3000,
+            })
+        } else {
+            None
+        },
     }));
+}
+
+/// Состояние MQTT-публикатора: подключён/опубликовано/потеряно + причина.
+#[tauri::command]
+fn mqtt_status(state: State<AppState>) -> mb_engine::MqttStatus {
+    state
+        .engine
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|e| e.mqtt_status())
+        .unwrap_or_default()
 }
 
 // ------------------------------------------------------------------ trends --
@@ -885,6 +951,7 @@ pub fn run() {
             update_check,
             update_install,
             slave_start,
+            mqtt_status,
             archive_trend,
             archive_series,
             archive_export,

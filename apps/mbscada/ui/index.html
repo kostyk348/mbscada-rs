@@ -212,6 +212,17 @@
           </form>
           <p class="sub" data-i="log_hint">Журнал ведёт движок (RX/WR/ERR/SYS). CSV-архив значений включается кнопкой CSV сверху — файл сохраняется в проекте и возобновляется при запуске.</p>
         </div>
+        <!-- Публикация значений на MQTT-брокер: встроено в базовую программу. -->
+        <div class="panel">
+          <h3 data-i="p_mqtt">Публикация MQTT</h3>
+          <form class="form" onsubmit="return false">
+            <label class="check"><input id="mqEnabled" type="checkbox" /> <span data-i="mq_enable">публиковать значения при изменении</span></label>
+            <label><span data-i="mq_host">Брокер</span> <input id="mqHost" value="127.0.0.1" placeholder="127.0.0.1" /></label>
+            <label><span data-i="mq_port">Порт</span> <input id="mqPort" type="number" min="1" max="65535" value="1883" /></label>
+            <label title="Префикс топика: &lt;префикс&gt;/&lt;опрос&gt;/&lt;адрес&gt;"><span data-i="mq_prefix">Префикс топика</span> <input id="mqPrefix" value="mbscada" /></label>
+          </form>
+          <p class="sub" id="mqStatus" data-i="mq_off_hint">выключено · значения уйдут в &lt;префикс&gt;/&lt;опрос&gt;/&lt;адрес&gt;</p>
+        </div>
       </aside>
 
       <!-- CENTER: tables / schema -->

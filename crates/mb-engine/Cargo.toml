@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 mb-proto = { path = "../mb-proto" }
+mb-mqtt = { path = "../mb-mqtt" }
 mb-format = { path = "../mb-format" }
 serde = { version = "1", features = ["derive"] }
 serialport = "4"

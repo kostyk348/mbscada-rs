@@ -36,6 +36,7 @@ fn engine_for(port: u16, slave: u8) -> Engine {
         archive_path: None,
         archive_points: 0,
         archive_rotate_bytes: 64 * 1024 * 1024,
+    mqtt: None,
     })
 }
 
