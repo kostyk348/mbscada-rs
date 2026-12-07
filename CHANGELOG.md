@@ -13,6 +13,16 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **Multi-slave simulator with address ranges** (`mb-sim::SimBank`, `mb_sim::DataSizes`):
+  one server can now host several slave IDs, each with its own independent data map and
+  its own area sizes (as in the paid "Modbus Slave"). An unknown unit stays silent — a
+  real bus behaviour the master sees as a timeout — and reads outside a configured range
+  answer exception 02 (Illegal Data Address). New `serve_bank()` / `serve_bank_rtu()`
+  keep the existing single-slave `serve()` API untouched.
+- **Raw monitor with filters** (`CommEntry::func`, `CommEntry::unit`, `Engine::log_filtered`,
+  `log_functions`, `log_units`): every exchange is now logged with its Modbus function code
+  and slave ID, requests are logged too (not only responses), so the monitor can be
+  narrowed to e.g. "FC3 from unit 2". Covered by unit and end-to-end tests.
 - **Reconnect backoff and a fast read retry**: a dead device used to be re-opened on a
   fixed 800 ms timer forever; the wait is now exponential (200 ms → 5 s ceiling) with
   ±20 % jitter, so a mass network recovery does not hammer every slave at once, and a

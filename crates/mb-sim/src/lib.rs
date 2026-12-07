@@ -23,7 +23,116 @@ pub struct Sim {
     pub input: Vec<u16>,
 }
 
+/// Настраиваемые размеры областей (как «Address range» в Modbus Slave):
+/// адреса валидны в `0..size`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataSizes {
+    pub coils: usize,
+    pub discrete: usize,
+    pub holding: usize,
+    pub input: usize,
+}
+
+impl Default for DataSizes {
+    fn default() -> Self {
+        Self {
+            coils: DEFAULT_SIZE,
+            discrete: DEFAULT_SIZE,
+            holding: DEFAULT_SIZE,
+            input: DEFAULT_SIZE,
+        }
+    }
+}
+
+impl DataSizes {
+    /// Одинаковый размер всех четырёх областей — обычный сценарий наладчика.
+    pub fn uniform(n: usize) -> Self {
+        let n = n.max(1);
+        Self { coils: n, discrete: n, holding: n, input: n }
+    }
+}
+
+/// Несколько slave-устройств на одном сервере: unit → своя карта данных.
+///
+/// В отличие от одиночного `Sim`, каждый unit отвечает СВОИМИ значениями,
+/// а неизвестный unit молчит (мастер получает таймаут — так ведёт себя шина).
+#[derive(Debug, Clone, Default)]
+pub struct SimBank {
+    units: std::collections::BTreeMap<u8, Sim>,
+}
+
+impl SimBank {
+    pub fn new() -> Self {
+        Self { units: std::collections::BTreeMap::new() }
+    }
+
+    /// Один slave (обратная совместимость с одиночным симулятором).
+    pub fn single(sim: Sim) -> Self {
+        let mut b = Self::new();
+        b.insert(sim);
+        b
+    }
+
+    pub fn insert(&mut self, sim: Sim) -> Option<Sim> {
+        self.units.insert(sim.unit, sim)
+    }
+
+    /// Добавить устройство с настраиваемым размером областей.
+    pub fn add_unit(&mut self, unit: u8, sizes: DataSizes) -> &mut Sim {
+        let sim = Sim::with_sizes(unit, sizes);
+        self.units.insert(unit, sim);
+        self.units.get_mut(&unit).expect("just inserted")
+    }
+
+    pub fn remove(&mut self, unit: u8) -> Option<Sim> {
+        self.units.remove(&unit)
+    }
+
+    pub fn get(&self, unit: u8) -> Option<&Sim> {
+        self.units.get(&unit)
+    }
+
+    pub fn get_mut(&mut self, unit: u8) -> Option<&mut Sim> {
+        self.units.get_mut(&unit)
+    }
+
+    pub fn units(&self) -> Vec<u8> {
+        self.units.keys().copied().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.units.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.units.is_empty()
+    }
+
+    /// Запрос известному unit'у; `None` — такого устройства нет (молчание шины).
+    pub fn apply(&mut self, unit: u8, req: &Request) -> Option<std::result::Result<Response, ExceptionCode>> {
+        self.units.get_mut(&unit).map(|sim| sim.apply(req))
+    }
+
+    /// Обработать PDU от конкретного unit'а; `None` — ответа нет (unit не сконфигурирован
+    /// или PDU не разобран).
+    pub fn handle_pdu(&mut self, unit: u8, pdu: &[u8]) -> Option<Vec<u8>> {
+        let sim = self.units.get_mut(&unit)?;
+        Some(sim.handle_pdu(pdu))
+    }
+}
+
 impl Sim {
+    /// Пустое устройство с настраиваемыми размерами областей.
+    pub fn with_sizes(unit: u8, sizes: DataSizes) -> Self {
+        Self {
+            unit,
+            coils: vec![false; sizes.coils.max(1)],
+            discrete: vec![false; sizes.discrete.max(1)],
+            holding: vec![0; sizes.holding.max(1)],
+            input: vec![0; sizes.input.max(1)],
+        }
+    }
+
     pub fn new(unit: u8) -> Self {
         Self {
             unit,
@@ -215,5 +324,70 @@ mod tests {
         })
         .unwrap();
         assert_eq!(sim.holding[5], 0x0017);
+    }
+}
+
+#[cfg(test)]
+mod bank_tests {
+    use super::*;
+    use mb_proto::pdu::Request;
+
+    #[test]
+    fn two_units_have_independent_data() {
+        let mut b = SimBank::new();
+        b.add_unit(1, DataSizes::uniform(16));
+        b.add_unit(2, DataSizes::uniform(16));
+        // unit 1: holding[0] = 111
+        let w1 = b.apply(1, &Request::WriteSingleRegister { addr: 0, value: 111 }).unwrap().unwrap();
+        let _ = w1;
+        // unit 2: holding[0] = 222
+        let _ = b.apply(2, &Request::WriteSingleRegister { addr: 0, value: 222 }).unwrap().unwrap();
+        let r1 = b.apply(1, &Request::ReadHoldingRegisters { addr: 0, qty: 1 }).unwrap().unwrap();
+        let r2 = b.apply(2, &Request::ReadHoldingRegisters { addr: 0, qty: 1 }).unwrap().unwrap();
+        match (r1, r2) {
+            (Response::Registers(a), Response::Registers(c)) => {
+                assert_eq!(a, vec![111], "unit 1 хранит своё");
+                assert_eq!(c, vec![222], "unit 2 хранит своё");
+            }
+            _ => panic!("ожидались регистры"),
+        }
+    }
+
+    #[test]
+    fn unknown_unit_is_silent() {
+        let mut b = SimBank::new();
+        b.add_unit(7, DataSizes::uniform(8));
+        assert!(b.handle_pdu(9, &[0x03, 0x00, 0x00, 0x00, 0x01]).is_none(), "нет устройства — нет ответа");
+        assert!(b.handle_pdu(7, &[0x03, 0x00, 0x00, 0x00, 0x01]).is_some());
+    }
+
+    #[test]
+    fn address_range_is_enforced() {
+        let mut b = SimBank::new();
+        b.add_unit(1, DataSizes::uniform(10));
+        // адрес 0..=9 валиден, 10 — вне диапазона
+        assert!(b.apply(1, &Request::ReadHoldingRegisters { addr: 9, qty: 1 }).unwrap().is_ok());
+        let err = b.apply(1, &Request::ReadHoldingRegisters { addr: 10, qty: 1 }).unwrap();
+        assert!(matches!(err, Err(ExceptionCode::IllegalDataAddress)));
+        // и частичный выход за границу тоже
+        let err2 = b.apply(1, &Request::ReadHoldingRegisters { addr: 5, qty: 10 }).unwrap();
+        assert!(matches!(err2, Err(ExceptionCode::IllegalDataAddress)));
+    }
+
+    #[test]
+    fn per_area_sizes_are_independent() {
+        let sizes = DataSizes { coils: 4, discrete: 8, holding: 100, input: 2 };
+        let mut b = SimBank::new();
+        b.add_unit(3, sizes);
+        assert!(b.apply(3, &Request::ReadHoldingRegisters { addr: 99, qty: 1 }).unwrap().is_ok());
+        assert!(matches!(
+            b.apply(3, &Request::ReadHoldingRegisters { addr: 100, qty: 1 }).unwrap(),
+            Err(ExceptionCode::IllegalDataAddress)
+        ));
+        assert!(matches!(
+            b.apply(3, &Request::ReadInputRegisters { addr: 2, qty: 1 }).unwrap(),
+            Err(ExceptionCode::IllegalDataAddress)
+        ));
+        assert!(b.apply(3, &Request::ReadCoils { addr: 3, qty: 1 }).unwrap().is_ok());
     }
 }

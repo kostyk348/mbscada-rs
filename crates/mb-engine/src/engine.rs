@@ -120,6 +120,12 @@ pub struct CommEntry {
     pub dir: String,
     pub text: String,
     pub ok: bool,
+    /// Код функции Modbus (1..=6, 15, 16) — для фильтра «сырого монитора».
+    #[serde(default)]
+    pub func: Option<u8>,
+    /// Slave/unit ID, к которому относится обмен.
+    #[serde(default)]
+    pub unit: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -373,6 +379,40 @@ impl Engine {
             values,
         })
         .map_err(|e| e.to_string())
+    }
+
+    /// Сырой монитор с фильтрацией: `func` — код функции Modbus, `unit` — slave ID.
+    /// `None` в любом аргументе = без фильтра по этому полю. Новейшие записи первыми.
+    pub fn log_filtered(&self, func: Option<u8>, unit: Option<u8>, limit: usize) -> Vec<CommEntry> {
+        let g = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return Vec::new(),
+        };
+        g.log
+            .iter()
+            .filter(|e| func.is_none_or(|f| e.func == Some(f)))
+            .filter(|e| unit.is_none_or(|u| e.unit == Some(u)))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
+
+    /// Коды функций, встречающиеся в текущем логе (для выпадающего фильтра в UI).
+    pub fn log_functions(&self) -> Vec<u8> {
+        let Ok(g) = self.inner.lock() else { return Vec::new() };
+        let mut v: Vec<u8> = g.log.iter().filter_map(|e| e.func).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Slave-адреса, встречающиеся в текущем логе (для фильтра в UI).
+    pub fn log_units(&self) -> Vec<u8> {
+        let Ok(g) = self.inner.lock() else { return Vec::new() };
+        let mut v: Vec<u8> = g.log.iter().filter_map(|e| e.unit).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -729,6 +769,20 @@ fn build_rows(
 }
 
 fn push_log(inner: &Arc<Mutex<Inner>>, conn: &str, dir: &str, text: String, ok: bool) {
+    push_log_f(inner, conn, dir, text, ok, None, None)
+}
+
+/// Строка монитора с метаданными кадра (функция + unit) для фильтрации.
+#[allow(clippy::too_many_arguments)]
+fn push_log_f(
+    inner: &Arc<Mutex<Inner>>,
+    conn: &str,
+    dir: &str,
+    text: String,
+    ok: bool,
+    func: Option<u8>,
+    unit: Option<u8>,
+) {
     if let Ok(mut g) = inner.lock() {
         g.log.push_front(CommEntry {
             time: now_hms(),
@@ -736,6 +790,8 @@ fn push_log(inner: &Arc<Mutex<Inner>>, conn: &str, dir: &str, text: String, ok: 
             dir: dir.to_string(),
             text: text.clone(),
             ok,
+            func,
+            unit,
         });
         while g.log.len() > 500 {
             g.log.pop_back();
@@ -893,6 +949,18 @@ fn conn_loop(
             }
             next_due.insert(poll.id, now + Duration::from_millis(poll.scan_ms.max(20)));
             did = true;
+            push_log_f(
+                &inner,
+                &polls_conn_name(&inner, &conn_id),
+                "TX",
+                format!(
+                    "{}: FC{} addr {} qty {} → unit {}",
+                    poll.name, poll.func, poll.start, poll.qty, poll.slave
+                ),
+                true,
+                Some(poll.func),
+                Some(poll.slave),
+            );
             let t0 = Instant::now();
             let mut attempt = read_poll(tr.as_mut().unwrap(), poll);
             if attempt.is_err() {
@@ -935,12 +1003,14 @@ fn conn_loop(
                         }
                     }
                     backoff.reset();
-                    push_log(
+                    push_log_f(
                         &inner,
                         &polls_conn_name(&inner, &conn_id),
                         "RX",
                         format!("{}: {} значений, {:.1} мс", poll.name, n, dt),
                         true,
+                        Some(poll.func),
+                        Some(poll.slave),
                     );
                 }
                 Err(e) => {
@@ -969,12 +1039,14 @@ fn conn_loop(
                         g.rows.insert(poll.id, bad);
                         g.poll_stats.entry(poll.id).or_default().err += 1;
                     }
-                    push_log(
+                    push_log_f(
                         &inner,
                         &polls_conn_name(&inner, &conn_id),
                         "ERR",
                         format!("{}: {}", poll.name, msg),
                         false,
+                        Some(poll.func),
+                        Some(poll.slave),
                     );
                     tr = None;
                     break;
