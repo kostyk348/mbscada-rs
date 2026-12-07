@@ -132,21 +132,21 @@ Modbus Poll has no SCADA mode. That is the point of mbSCADA.
 - **Configurable CSV archive**: change-only mode (a row when a value changes) or «all tags by period» mode; the file is stored in the project and automatically resumes on start.
 - **Diagnostics panel**: per connection — TX/RX, errors/timeouts, **reconnects**, last/avg turnaround, time since the last successful exchange, last error; per poll — ok/err counters and its own turnaround.
 
-### 🌉 OPC UA bridge (`mb-opc`, v1.6.0)
+### 🌉 OPC UA server (`mb-opc`, v1.9.0 — без OpenSSL)
 
-The same project file, served to any OPC UA client — SCADA masters, historians, MES. The bridge polls Modbus with the same engine as the app and exposes every tag over `opc.tcp`:
+Один и тот же проект, отданный любому OPC UA клиенту — SCADA-мастеру, историку, MES.
+Движок опрашивает Modbus так же, как приложение, а сервер отдаёт значения по `opc.tcp`:
 
 ```text
 mb-opc --project my-plant.json --listen 0.0.0.0:4840
 ```
 
-- Browse tree `mbSCADA/<poll>/<row label>`, `Computed/<tag>`, `Status/<connection>/online|tx|errors`.
-- Bit polls (FC1/FC2) → `Boolean`, everything else → `Double` in engineering units (`×mult ÷div +offset` applied).
-- Row quality becomes OPC UA status: good → `Good`, not read yet → `Uncertain (last usable)`, error → `Bad (comm failure)`; source timestamps come from the engine.
-- **Read coalescing**: neighbouring polls on the same connection merge into wider transactions (125-register / 2000-bit protocol limits respected) — fewer Modbus round-trips per cycle.
-- **Write-back**: holding-register and coil tags are writable from the OPC UA side — a client `write` is unscaled (`×mult ÷div +offset` reversed), split into words in the tag's byte order and sent to the device as FC 05 (coil) / FC 06 (register) / FC 16 (32/64-bit multi-register). Input areas (FC2/FC4) are read-only by design.
-- Node ids are stable (`ns=1;s=p<poll_id>:<addr>` (the bridge namespace; its index is what `register_namespace` assigns — typically 1)), so clients subscribe by id. Security policy is None/anonymous — keep the bridge on a trusted network.
-- Ships as a standalone binary (`mb-opc-*` in every release) — next to the app or headless on a gateway.
+- **Чистый Rust без OpenSSL** (`async-opcua` 0.19): собирается тем же `cargo build`, что и всё остальное. Раньше крейт тянул vendored OpenSSL и не собирался без полноценного perl/openssl-dev.
+- **Значения читаются из движка в момент `Read`** (read-callback): второй копии нет, OPC и таблица в UI не расходятся.
+- Узлы: `<poll>[<addr>]` в пространстве имён `urn:mbscada:opc`, тип `Double`, значение — скалированное (`×mult ÷div +offset`).
+- **Текущее ограничение (честно)**: пока только чтение. Обратная запись (write-back), качество как OPC-статус (`Good/Uncertain/Bad`), computed-теги, статус соединений и слияние опросов были в мосте v1.6.0 на старом стеке — они вернутся отдельными шагами, на `async-opcua` их надо реализовать заново.
+- Политика безопасности: `None`/anonymous — ставьте на доверенную сеть.
+- Ставится как отдельный бинарь (`mb-opc-*` в каждом релизе) — рядом с приложением или headless на шлюзе.
 
 ### 💾 Save as Modbus Poll (.mbp, v1.6.0)
 

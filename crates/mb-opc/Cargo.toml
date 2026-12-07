@@ -1,9 +1,13 @@
 [package]
 name = "mb-opc"
-description = "OPC UA bridge: serves an mbSCADA project (Modbus connections, polls, computed tags) as an OPC UA server"
+description = "OPC UA сервер mbSCADA: значение каждого тега как узел адресного пространства (чистый Rust, без OpenSSL)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[lib]
+name = "mb_opc"
+path = "src/lib.rs"
 
 [[bin]]
 name = "mb-opc"
@@ -11,15 +15,14 @@ path = "src/main.rs"
 
 [dependencies]
 mb-engine = { path = "../mb-engine" }
-# vendored OpenSSL on every platform: the release bridge binary must be
-# portable (no system libssl version dance on old/odd distros)
-opcua = { version = "0.12", default-features = false, features = [
-    "server",
-    "vendored-openssl",
-    "console-logging",
-] }
+# 0.19 не зависит от OpenSSL: вся криптография на чистых Rust-крейтах.
+# Это и есть причина миграции: машина без перла/openssl-dev собирает OPC.
+async-opcua = { version = "0.19", features = ["server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
 mb-sim = { path = "../mb-sim" }
+async-opcua = { version = "0.19", features = ["client"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros"] }
