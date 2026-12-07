@@ -13,7 +13,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 [![Release](https://img.shields.io/github/v/release/kostyk348/mbscada-rs)](https://github.com/kostyk348/mbscada-rs/releases/latest)
 [![CI](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-68%20passing-22c55e)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-163%20passing-22c55e)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust&logoColor=black)](https://rustup.rs/)
 [![Tauri](https://img.shields.io/badge/Tauri‑2-FFC131?logo=tauri&logoColor=black)](https://v2.tauri.app/)
@@ -42,6 +42,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 - 🧪 **Slave simulator + typed values.** The app can answer as a Modbus device — poll it with any master (or with itself): editable register grid, sine/ramp/noise auto-generation, TCP, RTU-over-TCP and — since **v1.4 — a physical COM/RS-485 line** (USB-RS485 adapter, 9600 8E1 and friends; line garbage never wedges the slave). Values display and write as **real / int / uint mixed** — float32/64 with all four word orders, 32/64-bit ints, hex/bin — with typed write modals and a per-cell dec → hex → bin display cycle (v1.3).
 - 🧮 **Computed tags.** Arithmetic on your tags — `{T2 jacket} - {T1 reactor}`, `min(...)`, `pow(...)` — evaluated by the engine every scan and shown in their own table (v1.1).
 - 🗄 **Journal + archive + diagnostics.** Engine events (RX/WR/ERR/SYS) appended to a log file, configurable CSV historian (change-only or interval mode), per-connection/per-poll diagnostics with reconnect counters (v1.1).
+- 📡 **MQTT publishing + on-disk trend archive.** Tags publish to any MQTT 3.1.1 broker **only when they change**; every poll also appends to an on-disk trend archive — ring buffer + file, decimated range queries, CSV export (v1.9).
 - 🌐 **RU/EN built in.** One switch in the toolbar flips the entire UI; docs ship in both languages.
 - ⚡ **Fast & local.** A multithreaded engine (`mb-engine`) drives all connections concurrently; no telemetry, no cloud, nothing leaves the machine.
 - 🎓 **Tutorial + demo project.** An interactive tour that highlights real UI elements and auto-advances once you've done the step — plus a "🚀 Demo project" button: the app raises its own slave simulator and polls itself, so live tables, rules, a computed tag and a dressed-up mimic come alive in 10 seconds (v1.5).
@@ -60,7 +61,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 </details>
 
-## ⬇ Download v1.7.0
+## ⬇ Download v1.10.0
 
 Prebuilt installers for every platform — no Rust toolchain needed.
 Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/latest):
@@ -69,11 +70,11 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 |---|---|
 | **Windows** 10/11 x64 | NSIS installer `.exe` · `.msi` · **portable zip** (no install) |
 | **Linux** x86_64 & aarch64 | `.AppImage` (runs anywhere — already no-install) · `.deb` |
-| **macOS** Apple Silicon & Intel | `.dmg` · **portable zip** with the `.app` bundle |
+| **macOS** Apple Silicon | `.dmg` · **portable zip** with the `.app` bundle (Intel Macs: build from source) |
 | **OPC UA bridge** `mb-opc` | `mb-opc-linux-x64 / -arm64` · `mb-opc-windows-x64.exe` · `mb-opc-macos-arm64` (same release page) |
 
 > Windows: WebView2 is preinstalled on Win10/11. Linux AppImage bundles its own WebKit.
-> Every release is built automatically by GitHub Actions from a `v*` tag — five runners, one commit, all platforms.
+> Every release is built automatically by GitHub Actions from a `v*` tag — four runners, one commit, all platforms.
 
 ## ✨ Feature tour
 
@@ -93,6 +94,8 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - First matching branch wins — the classic «Rule 1 over Rule 2» becomes a full priority list.
 - **Dynamic row text** per branch: the row label is replaced when a branch fires (state machines live in the table header).
 - **Alarm side panel**: active alarms surface as cards — severity, fired-at, live value, message — acknowledge one or all, cleared alarms drop to **history** with durations, optional **beep**, and a click jumps to the table row.
+- **Named word bits (v1.8)**: 16-bit WORD registers get named bits saved with the project — a live bits panel in the rule form, per-bit rule prefill, a batch «rules for every named bit» button, and a bit-chip strip in the tables grid.
+- **Alarm hysteresis + dwell time (v1.9)**: a value wobbling around a setpoint no longer flaps the alarm — release requires crossing the dead band, a new level must hold for the dwell time; `hihi`/`lolo` still fire immediately so a protective trip is never delayed.
 
 ### 👁 Parameter watch window (v1.2)
 
@@ -115,6 +118,8 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - **Auto-generation** (sine / ramp / noise with amplitude, base and period) animates the selected range, so alarm rules, trends and mimics have something realistic to chew on.
 - **Typed values everywhere.** Every poll carries a data type — the quick selector sits right on the table card (one click after the `.mbp` import). Typed write modals encode the value into registers for you: float → two words with the right word order, i16 → two’s complement, hex/bin inputs accepted as `0x…`/`0b…`.
 - **Per-cell display**: right-click any value to cycle dec → hex → bin (per row), or set the default for the whole poll.
+- **Several devices on one server (v1.9)**: the simulator takes a list of slave IDs (`1,2,3`, up to 64), each with its own independent data map and area sizes — as in the paid «Modbus Slave»; an unknown ID stays silent like a real bus, and reads outside a configured range answer exception 02.
+- **Raw monitor filters (v1.9)**: the exchange log records every request too (`FC3 addr 0 qty 4 → unit 1`) and can be narrowed by function code and slave ID, with the filter lists built from what is actually in the log.
 - **UI overhaul under the hood**: tables, mimic and the journal now update in place instead of rebuilding the DOM every 300 ms — no more lag and no more double-clicks torn apart by a re-render.
 
 ### 🗺 SCADA mode (mimic diagrams)
@@ -132,23 +137,28 @@ Modbus Poll has no SCADA mode. That is the point of mbSCADA.
 - **Configurable CSV archive**: change-only mode (a row when a value changes) or «all tags by period» mode; the file is stored in the project and automatically resumes on start.
 - **Diagnostics panel**: per connection — TX/RX, errors/timeouts, **reconnects**, last/avg turnaround, time since the last successful exchange, last error; per poll — ok/err counters and its own turnaround.
 
-### 🌉 OPC UA server (`mb-opc`, v1.9.0 — без OpenSSL)
+### 🌉 OPC UA server (`mb-opc`, v1.10.0 — pure Rust, no OpenSSL)
 
-Один и тот же проект, отданный любому OPC UA клиенту — SCADA-мастеру, историку, MES.
-Движок опрашивает Modbus так же, как приложение, а сервер отдаёт значения по `opc.tcp`:
+The same project file, served to any OPC UA client — SCADA masters, historians, MES.
+The engine polls Modbus exactly like the app, and the server hands values out over `opc.tcp`:
 
 ```text
 mb-opc --project my-plant.json --listen 0.0.0.0:4840
 ```
 
-- **Чистый Rust без OpenSSL** (`async-opcua` 0.19): собирается тем же `cargo build`, что и всё остальное. Раньше крейт тянул vendored OpenSSL и не собирался без полноценного perl/openssl-dev.
-- **Значения читаются из движка в момент `Read`** (read-callback): второй копии нет, OPC и таблица в UI не расходятся.
-- Узлы: `p<poll>_<addr>` (по одному на *строку* опроса — 32/64-битные форматы шагают на 2/4 регистра), тип `Boolean` для битов (FC1/FC2) и `Double` в инженерных единицах (`×mult ÷div +offset`) для остальных; имена узлов — подписи строк из проекта. Пространство `urn:mbscada:opc`, папка `mbSCADA` в Objects.
-- **Полный паритет с мостом v1.6.0, восстановленный на новом стеке**: качество строки как статус OPC UA (`good → Good`, ещё не опрашивалось → `Uncertain (last usable)`, ошибка → `Bad (comm failure)`); вычисляемые тэги — папка `Computed`; статус соединений — `Status/<conn>/online|tx|errors`.
-- **Обратная запись**: теги holding-регистров и катушек (FC1/FC3) записываемые — клиентская запись анскейлится (`×mult ÷div +offset` наоборот), раскладывается на слова в порядке байтов тега и уходит на устройство как FC 05 (катушка) / FC 06 (регистр) / FC 16 (32/64-битные multi-register). Области входов (FC2/FC4) — read-only по устройству. Запись разрешается в опрос, который реально опрашивает адрес (эффективный slave, устойчиво к коалесцингу опросов движка).
-- CLI: `--listen` принимает `host:port`, голый порт (`4840` = 0.0.0.0) или голый хост; занятый порт — понятная ошибка до старта движка, а не вылет сервера изнутри `run()`.
-- Политика безопасности: `None`/anonymous — ставьте на доверенную сеть.
-- Ставится как отдельный бинарь (`mb-opc-*` в каждом релизе) — рядом с приложением или headless на шлюзе.
+- **Pure Rust, no OpenSSL** (`async-opcua` 0.19): builds with the same `cargo build` as everything else. The previous crate pulled vendored OpenSSL and refused to build without a full perl/openssl-dev toolchain.
+- **Values are read from the engine at `Read` time** (read-callback): no second copy, so OPC and the UI table never disagree.
+- Nodes follow poll *rows*: `p<poll>_<addr>` (one node per row — 32/64-bit formats step 2/4 registers), `Boolean` for bit polls (FC1/FC2), `Double` in engineering units (`×mult ÷div +offset`) otherwise; node names are the row captions from the project. Namespace `urn:mbscada:opc`, folder `mbSCADA` under Objects.
+- **Full v1.6 bridge parity, restored on the new stack**: row quality as the OPC UA status (`good → Good`, not polled yet → `Uncertain (last usable)`, exchange error → `Bad (comm failure)`); computed tags under `Computed`; connection status under `Status/<conn>/online|tx|errors`.
+- **Write-back**: holding-register and coil tags (FC1/FC3) are writable — a client write is unscaled (`×mult ÷div +offset` inverted), split into words in the tag's byte order and delivered to the device as FC 05 (coil) / FC 06 (register) / FC 16 (32/64-bit multi-register). Input areas (FC2/FC4) are read-only by design. Writes resolve to the poll that actually covers the address (effective slave, robust against poll coalescing).
+- CLI: `--listen` takes `host:port`, a bare port (`4840` = 0.0.0.0) or a bare host; a busy port is a clean error before the engine starts, not a crash inside the server.
+- Security policy: `None`/anonymous — keep it on a trusted network.
+- Ships as a standalone binary (`mb-opc-*` in every release) — next to the app or headless on a gateway.
+
+### 📡 MQTT publishing & on-disk trend archive (v1.9.0)
+
+- **MQTT publishing built in** (`mb-mqtt`, zero dependencies): a minimal MQTT 3.1.1 publisher (CONNECT, PUBLISH QoS 0, PINGREQ) sends a tag's scaled value to `<prefix>/<poll>/<addr>` **only when it changes** — a quiet process does not flood the broker. The engine owns the publisher, so a broker outage drops values but never blocks polling; the app has a «MQTT publishing» panel with broker/port/prefix and live status (connected / published / dropped / last error).
+- **On-disk trend archive** (`mb-engine::archive`): values are no longer live-only — every successful poll appends `(ts, poll, addr, scaled value)` to a ring buffer (20 000 points per series by default ≈ 16 h at a 3 s scan) and an append-only file (`MBARC 1` header + 18-byte records, torn tail dropped on load, rotation at a size limit). Engine API: `archive_query` (range + decimation keeping the ends), `archive_series`, `archive_csv` for export. Off unless «Журнал и архив» is enabled.
 
 ### 💾 Save as Modbus Poll (.mbp, v1.6.0)
 
@@ -165,6 +175,16 @@ The app checks for a new release on start (silently — a banner appears only wh
 - Nothing installs silently: the banner says `Version {v} is available — install now?`, you decide.
 - Works for installer-based and portable installs; on Linux the updater path is AppImage (`.deb`/`.rpm` users update through the package manager).
 - **Bootstrap**: v1.6.0 was built before the updater existed, so once — manually — install v1.7.0; every later release arrives automatically.
+
+### 🖥 Native desktop look (v1.10.0)
+
+The UI was reworked into a native desktop style (Windows 11 / Fluent) — no «web dashboard»:
+flat side panels with hairline separators (VS Code / Windows Settings style), a compact one-row
+toolbar and status bar, dense tables (11.5px, tabular numerals, 84px sparklines), tab line
+indicators instead of boxes, always-visible 2px focus outlines. An 18-icon **Tabler outline**
+set (3.34.1, MIT) replaces emoji across the toolbar, lists and the alarm panel (inline SVG
+sprite — the app stays fully offline), and **IBM Plex Mono** ships bundled (`ui/fonts/*.woff2`),
+so registers, addresses and the journal render identically on every machine.
 
 ### 🤝 Modbus Poll compatibility
 
@@ -199,7 +219,7 @@ Download an installer for your OS from [**Releases**](https://github.com/kostyk3
 ```bash
 git clone https://github.com/kostyk348/mbscada-rs.git
 cd mbscada-rs
-cargo test                # 68 engine/proto/format tests
+cargo test                # 163 tests (150 Rust + 13 UI node tests)
 
 # demo slave (no hardware needed): serves registers on 127.0.0.1:502
 cargo run -p mb-sim --example demo_server -- 502
@@ -230,9 +250,10 @@ Launch `mbSCADA`, «Импорт папки…» your `.mbp` folder and hit **С
 │  mb-format   .mbp/.mbw parser → lossless MbpDoc → semantic Table    │
 │  mb-engine   multithreaded poller: TCP · RTU-serial · RtuOverTcp    │
 │              · Ascii-serial · AsciiOverTcp, rules, alarms, trends  │
-│  mb-sim      slave simulator (+ demo_server example)               │
-│  mb-opc      OPC UA bridge: project JSON → opc.tcp tag server      │
-│  mb-opc      OPC UA bridge: project JSON → opc.tcp tag server      │
+│              · CSV + on-disk archive · MQTT publishing             │
+│  mb-sim      slave simulator, multi-slave bank (+ demo_server)     │
+│  mb-opc      OPC UA server: project JSON → opc.tcp, write-back     │
+│  mb-mqtt     minimal MQTT 3.1.1 publisher (change-only, QoS 0)     │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -260,8 +281,18 @@ Launch `mbSCADA`, «Импорт папки…» your `.mbp` folder and hit **С
 - ✅ Poll coalescing: neighbouring polls merge into wider Modbus transactions — fewer round-trips per cycle, protocol-limit aware, grids checked for 32-bit formats (v1.6.0)
 - ✅ Save as Modbus Poll: `.mbp ↓` on every table card — byte-exact for imported tables (only alias markers rebuilt), canonical v4 generation otherwise (v1.6.0)
 - ✅ Auto-update: signed Tauri updater, silent check on start, one-click install (v1.7.0)
+- ✅ Named word bits + bit rules: named bits saved with the project, live bit-chip strip, batch «rules for every named bit» (v1.8.0)
+- ✅ MQTT publishing: change-only tag publishing to any MQTT 3.1.1 broker; broker outages never block polling (v1.9.0)
+- ✅ On-disk trend archive: ring buffer + append-only file per series, decimated range queries, CSV export (v1.9.0)
+- ✅ Multi-slave simulator bank (up to 64 IDs, per-device areas) + raw monitor with FC / unit filters (v1.9.0)
+- ✅ Reconnect backoff (200 ms → 5 s, ±20 % jitter) + one-shot fast read retry (v1.9.0)
+- ✅ Alarm hysteresis and dwell time — no more flapping around a setpoint (v1.9.0)
+- ✅ OPC UA server rewritten on `async-opcua` — no vendored OpenSSL (v1.9.0)
+- ✅ OPC UA full bridge parity: write-back (FC 05/06/16), quality → status, `Computed`/`Status` folders (v1.10.0)
+- ✅ OPC UA e2e through a real OPC UA client: values, quality, write-back — the old handshake deadlock is gone (v1.10.0)
+- ✅ Native desktop UI pass: Windows 11 / Fluent look, Tabler icons instead of emoji, IBM Plex Mono bundled (v1.10.0)
 - ✅ Fix: CI got `timeout-minutes: 30` — a hanging e2e can no longer burn the six-hour job limit (v1.6.0)
-- ⚠ Attempted fix, reverted: auto-generating the OPC UA certificate deadlocks the first tag read after a successful session — see «Known issues» (v1.6.0)
+- ⚠ Attempted fix, reverted: auto-generating the OPC UA certificate deadlocked the first tag read on the old stack — made moot by the v1.9.0 rewrite on `async-opcua` (v1.6.0)
 - ✅ Fix: e2e write-back assertion rebuilt the u32 in the wrong word order (v1.6.0)
 - ⬜ Dark/light UI theme
 - ⬜ Search box on the live tables (filter rows by label/value)
@@ -274,16 +305,12 @@ Launch `mbSCADA`, «Импорт папки…» your `.mbp` folder and hit **С
 A shortlist of what would move the project most (roughly in order):
 
 1. **Trend window per row** — a proper chart with zoom/pan on top of the sparkline ring buffer; the engine already keeps history, only the UI is missing.
-2. **OPC UA security** — Basic256Sha256 endpoints with user/password tokens; the bridge now has a certificate to build on.
+2. **OPC UA security** — Basic256Sha256 endpoints with user/password tokens (the server currently runs policy `None`/anonymous).
 3. **Lua/expr scripting for computed tags** — today the expression engine is read-only math; user-defined functions would open SCADA logic (blocks, counters, hysteresis).
 4. **Alarm history export + archiving to the CSV historian** — alarms exist in the panel but not in the log files.
 5. **Import from hardware** — device scan (FC43/14 device ID) and auto-generation of a poll skeleton from a PLC's address map.
 6. **Headless service mode for the app engine** — `mbscada --service project.json`: the desktop engine and `mb-opc` converge into one daemon with metrics.
 7. **egui spike** — one vertical slice (live table) rebuilt in egui on a `spike/egui` branch to compare memory, latency and packaging; no migration decision until the spike numbers exist.
-
-## ⁇ Known issues
-
-- **OPC UA bridge e2e hangs on the handshake.** `crates/mb-opc/tests/bridge_it.rs` is `#[ignore]`d in CI: without an application certificate the client sometimes retries `CreateSession` forever, and with certificates on both sides it deadlocks on the first tag read. The bridge itself works with real clients; the in-process e2e needs a deterministic handshake. Run it on demand with `cargo test -p mb-opc --test bridge_it -- --ignored --nocapture`.
 
 ## ⁇ FAQ
 
