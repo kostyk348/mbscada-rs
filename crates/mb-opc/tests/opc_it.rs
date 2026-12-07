@@ -169,7 +169,7 @@ fn client_reads_value_quality_status_and_writes_back() {
         unit: "C".into(),
         decimals: 2,
     };
-    let (engine, polls) = start_engine(sim_port, vec![calc]);
+    let (engine, polls) = start_engine(sim_port, vec![calc.clone()]);
 
     // Дать движку цикл опроса.
     std::thread::sleep(Duration::from_millis(400));
