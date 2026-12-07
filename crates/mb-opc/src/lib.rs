@@ -408,6 +408,7 @@ fn add_tag_nodes(
     }
     let mut total = 0usize;
     for (poll_id, tags) in by_poll {
+        total += tags.len();
         let folder = NodeId::new(*ns, format!("p{poll_id}"));
         let title = format!("Опрос {poll_id}");
         asp.add_folder(&folder, format!("p{poll_id}"), title, root);
@@ -467,7 +468,6 @@ fn add_tag_nodes(
             }
         }
         asp.add_variables(vars, &folder);
-        total += tags.len();
     }
     total
 }
