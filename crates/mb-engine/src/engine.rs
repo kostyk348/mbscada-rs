@@ -139,6 +139,12 @@ pub struct EngineCfg {
     pub computed: Vec<ComputedTag>,
     /// Event log file path; `None` disables file logging.
     pub log_path: Option<String>,
+    /// Archive file path; `None` keeps the archive in memory only.
+    pub archive_path: Option<String>,
+    /// Points kept per series in memory (ring).
+    pub archive_points: usize,
+    /// Rotate the archive file when it grows beyond this many bytes.
+    pub archive_rotate_bytes: u64,
 }
 
 // ------------------------------------------------------------------ inner
