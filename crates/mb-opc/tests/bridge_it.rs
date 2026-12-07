@@ -136,6 +136,7 @@ fn bridge_end_to_end() {
         archive_path: None,
         archive_points: 0,
         archive_rotate_bytes: 64 * 1024 * 1024,
+        mqtt: None,
     }));
 
     let opc_port = free_port();
