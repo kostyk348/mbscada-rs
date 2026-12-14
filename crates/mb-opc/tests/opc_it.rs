@@ -48,6 +48,7 @@ fn poll(poll_id: u32, name: &str, start: u16, qty: u16) -> Poll {
         labels,
         alarms: std::collections::HashMap::new(),
         source: String::new(),
+        row_styles: std::collections::HashMap::new(),
     }
 }
 
