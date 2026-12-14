@@ -173,6 +173,7 @@ mod tests {
             labels: HashMap::new(),
             alarms: HashMap::new(),
             source: String::new(),
+            row_styles: HashMap::new(),
         }
     }
 

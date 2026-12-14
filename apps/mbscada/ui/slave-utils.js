@@ -54,11 +54,23 @@ function pickSerialPort(names, configured) {
   return list[0] || "";
 }
 
+
+/// Контрастный цвет текста для фона: яркий фон → тёмный текст, тёмный → белый.
+/// (#RGB и #RRGGBB; отдаёт "#0f172a" или "#ffffff")
+function autoFg(bgHex) {
+  const h = String(bgHex || "").trim().replace(/^#/, "");
+  let r = 0, g = 0, b = 0;
+  if (h.length === 3) r = parseInt(h[0] + h[0], 16), g = parseInt(h[1] + h[1], 16), b = parseInt(h[2] + h[2], 16);
+  else if (h.length === 6) r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum > 150 ? "#0f172a" : "#ffffff";
+}
+
 // Браузер: main.js работает через window.SlaveUtils (classic script, без модулей).
 if (typeof window !== "undefined") {
-  window.SlaveUtils = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort };
+  window.SlaveUtils = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort, autoFg };
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort };
+  module.exports = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort, autoFg };
 }

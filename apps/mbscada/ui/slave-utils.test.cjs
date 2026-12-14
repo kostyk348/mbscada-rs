@@ -71,3 +71,11 @@ test("pickSerialPort: нет портов — пусто", () => {
   assert.equal(U.pickSerialPort([], "COM3"), "");
   assert.equal(U.pickSerialPort(null), "");
 });
+
+test("autoFg: контрастный текст для фона", () => {
+  const U = require("./slave-utils.js");
+  assert.equal(U.autoFg("#ffffff"), "#0f172a");
+  assert.equal(U.autoFg("#fff"), "#0f172a");
+  assert.equal(U.autoFg("#001122"), "#ffffff");
+  assert.equal(U.autoFg(""), "#ffffff");
+});

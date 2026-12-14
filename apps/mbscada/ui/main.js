@@ -1195,6 +1195,13 @@ function buildGrid(grid) {
       updateGridTick(true);
     };
     head.appendChild(ds);
+    // Отстыковать таблицу в плавающее окно (отзыв v1.10).
+    const fb = document.createElement("button");
+    fb.className = "fmtsel floatbtn";
+    fb.title = t("float_hint");
+    fb.textContent = "\u25a6";
+    fb.onclick = (e) => { e.stopPropagation(); floatToggle(p.id); };
+    head.appendChild(fb);
     // Save as Modbus Poll (.mbp) — byte-preserving for imported tables.
     const mb = document.createElement("button");
     mb.className = "fmtsel";
@@ -1227,6 +1234,11 @@ function buildGrid(grid) {
       tr.children[3].title = t("trend_open_hint");
       tr.children[3].onclick = (ev) => { ev.stopPropagation(); openTrend(p, r); };
       tr.ondblclick = (ev) => { if (!ev.target.closest(".bitstrip")) openTrend(p, r); };
+      // Подпись и цвет строки: двойной клик по имени — переименовать,
+      // ПКМ по имени — имя + цвет (отзыв v1.10).
+      tr.children[1].title = t("row_edit_hint");
+      tr.children[1].ondblclick = (ev) => { ev.stopPropagation(); rowRename(p, r); };
+      tr.children[1].oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); rowMenuShow(ev, p, r); };
       // ПКМ по значению — цикл dec → hex → bin для этой ячейки.
       tr.children[2].title = t("disp_hint");
       tr.children[2].oncontextmenu = (ev) => { ev.preventDefault(); cycleRowDisp(p.id, r.addr); };
@@ -1258,8 +1270,143 @@ function buildGrid(grid) {
     table.appendChild(tb);
     card.appendChild(table);
     grid.appendChild(card);
+    rec.card = card;
     GRID.cards.set(p.id, rec);
+    bindCardDrag(card, head, p.id);
+    // Плавающая таблица (отзыв: «сделайте перемещаемыми»): состояние в
+    // localStorage по workstation, как у окна параметров.
+    if (FLOATS[p.id]) floatApply(p.id);
   }
+}
+
+/* ---- Перемещаемые таблицы: порядок (drag) и плавающие окна ---------------- */
+const FLOATS = (() => {
+  try { return JSON.parse(localStorage.getItem("mbscada.floats") || "{}"); } catch { return {}; }
+})();
+
+function floatSave() {
+  try { localStorage.setItem("mbscada.floats", JSON.stringify(FLOATS)); } catch { /* нет storage */ }
+}
+
+function floatApply(pid) {
+  const rec = GRID.cards.get(pid);
+  if (!rec || !rec.card) return;
+  const card = rec.card;
+  const pos = FLOATS[pid] || { x: 100, y: 80 };
+  card.classList.add("floated");
+  // Не вылезать за края: ширина карточки известна после позиционирования.
+  card.style.left = "0px";
+  card.style.top = "0px";
+  const w = card.offsetWidth || 480;
+  const h = card.offsetHeight || 300;
+  card.style.left = Math.min(Math.max(4, pos.x), Math.max(4, window.innerWidth - w - 8)) + "px";
+  card.style.top = Math.min(Math.max(4, pos.y), Math.max(4, window.innerHeight - h - 8)) + "px";
+  card.style.right = "auto";
+  card.dataset.floated = "1";
+  const fb = card.querySelector(".floatbtn");
+  if (fb) fb.textContent = "\u2756";
+}
+
+function floatToggle(pid) {
+  const rec = GRID.cards.get(pid);
+  if (!rec || !rec.card) return;
+  const card = rec.card;
+  if (card.dataset.floated === "1") {
+    card.classList.remove("floated");
+    card.style.left = card.style.top = card.style.right = "";
+    card.dataset.floated = "";
+    delete FLOATS[pid];
+    floatSave();
+    const grid = $("grid");
+    // вернуть в общий порядок по pollsOrder (проект или снапшот)
+    const order = pollsOrder();
+    const idx = order.findIndex((q) => q.id === pid);
+    let ref = null;
+    if (idx >= 0) {
+      for (let i = idx + 1; i < order.length && !ref; i++) {
+        const c = (GRID.cards.get(order[i].id) || {}).card;
+        if (c && c.dataset.floated !== "1") ref = c;
+      }
+    }
+    grid.insertBefore(card, ref);
+    const fb = card.querySelector(".floatbtn");
+    if (fb) fb.textContent = "\u2588";
+  } else {
+    FLOATS[pid] = { x: Math.round(window.innerWidth * 0.55), y: 90 };
+    floatSave();
+    floatApply(pid);
+  }
+}
+
+/** Эффективный порядок опросов: из проекта, а без него — из снапшота движка. */
+function pollsOrder() {
+  return cfg.polls.length ? cfg.polls : (snap && snap.polls ? snap.polls : []);
+}
+
+function bindCardDrag(card, head, pid) {
+  // Порядок таблиц: drag за шапку. На полях/кнопках drag выключаем.
+  head.draggable = true;
+  for (const el of head.querySelectorAll("select, button, input")) {
+    el.addEventListener("mousedown", () => { head.draggable = false; });
+    el.addEventListener("mouseup", () => { head.draggable = true; });
+  }
+  head.addEventListener("dragstart", (e) => {
+    if (card.dataset.floated === "1") { e.preventDefault(); return; }
+    e.dataTransfer.setData("text/plain", String(pid));
+    e.dataTransfer.effectAllowed = "move";
+    card.classList.add("dragging");
+  });
+  // Плавающее окно таскаем за заголовок (h2).
+  const h2 = head.querySelector("h2");
+  if (h2) {
+    h2.style.cursor = "move";
+    h2.addEventListener("mousedown", (e) => {
+      if (card.dataset.floated !== "1") return;
+      const sx = e.clientX - card.offsetLeft, sy = e.clientY - card.offsetTop;
+      const move = (e2) => {
+        const x = Math.max(4, e2.clientX - sx), y = Math.max(4, e2.clientY - sy);
+        card.style.left = x + "px";
+        card.style.top = y + "px";
+        FLOATS[pid] = { x, y };
+      };
+      const up = () => {
+        floatSave();
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+      e.preventDefault();
+    });
+  }
+  head.addEventListener("dragend", () => card.classList.remove("dragging"));
+  card.addEventListener("dragover", (e) => {
+    if (card.dataset.floated === "1") return;
+    e.preventDefault();
+    card.classList.add("droptarget");
+  });
+  card.addEventListener("dragleave", () => card.classList.remove("droptarget"));
+  card.addEventListener("drop", (e) => {
+    e.preventDefault();
+    card.classList.remove("droptarget");
+    const srcId = Number(e.dataTransfer.getData("text/plain"));
+    if (!srcId || srcId === pid) return;
+    const order = pollsOrder();
+    const from = order.findIndex((q) => q.id === srcId);
+    const to = order.findIndex((q) => q.id === pid);
+    if (from < 0 || to < 0) return;
+    if (cfg.polls.length) {
+      // порядок храним в проекте; без открытого проекта переставляем только DOM
+      const [moved] = cfg.polls.splice(from, 1);
+      cfg.polls.splice(to, 0, moved);
+      apply();
+    } else {
+      const gridEl = $("grid");
+      const toCard = GRID.cards.get(pid).card;
+      gridEl.insertBefore(GRID.cards.get(srcId).card, toCard);
+    }
+    footer(t("grid_reordered"));
+  });
 }
 
 // Per-tick in-place update of every row cell (no DOM replacement at all).
@@ -1288,8 +1435,9 @@ function updateGridTick() {
       } else {
         tr.classList.remove("flashrow");
       }
-      if (r.fg) tr.style.color = r.fg; else tr.style.color = "";
-      if (r.bg) tr.style.background = r.bg; else tr.style.background = "";
+      const rs = cfgP.rowStyles ? cfgP.rowStyles[String(r.addr)] : null;
+      if (r.fg) tr.style.color = r.fg; else tr.style.color = rs && rs.fg ? rs.fg : "";
+      if (r.bg) tr.style.background = r.bg; else tr.style.background = rs && rs.bg ? rs.bg : "";
       cell.val.textContent = rowDispText(cfgP, r, dispModeOf(p.id, r.addr));
       cell.name.textContent = r.name;
       cell.spark.innerHTML = sparklineSvgOnly(p.id, r);
@@ -3358,6 +3506,90 @@ function openTrend(poll, row) {
   } else {
     trendFootNote(t("trend_hint_archive"));
   }
+}
+
+
+
+/* ---- Подпись и цвет строки прямо в таблице (v1.10, отзыв) ---------------- */
+// Двойной клик по имени — переименовать; ПКМ по имени — меню «имя + цвет».
+// Данные живут в cfg.polls[].labels (имя, попадает и в .mbp) и
+// cfg.polls[].rowStyles (цвет; правило из дерева сильнее статики).
+
+const ROW_PALETTE = ["#334155", "#1d4ed8", "#047857", "#b45309", "#b91c1c",
+  "#7c3aed", "#0891b2", "#4d7c0f", "#be185d", "#f59e0b"];
+
+function rowRename(poll, row) {
+  const cfgP = findCfgPoll(poll.id) || poll;
+  const addr = String(row.addr);
+  openValueModal(`${t("rm_rename")} ${cfgP.name} @${row.disp_addr || addr}`,
+    (cfgP.labels && cfgP.labels[addr]) || "", (val) => {
+      if (!cfgP.labels) cfgP.labels = {};
+      if (val) cfgP.labels[addr] = val; else delete cfgP.labels[addr];
+      apply();
+      footer(val ? t("rm_renamed") : t("rm_name_reset"));
+    });
+}
+
+function rowMenuShow(ev, poll, row) {
+  const old = document.getElementById("rowMenu");
+  if (old) old.remove();
+  const cfgP = findCfgPoll(poll.id) || poll;
+  const addr = String(row.addr);
+  const cur = (cfgP.rowStyles || {})[addr] || {};
+  const menu = document.createElement("div");
+  menu.id = "rowMenu";
+  menu.className = "rowmenu";
+  menu.innerHTML = `
+    <div class="rm-t">${esc(cfgP.name)} · ${esc(row.disp_addr || addr)}</div>
+    <label class="rm-l">${esc(t("rm_name"))}
+      <input id="rmName" type="text" value="${esc((cfgP.labels && cfgP.labels[addr]) || "")}"
+        placeholder="${esc(t("rm_name_ph"))}" /></label>
+    <div class="rm-l">${esc(t("rm_bg"))}</div>
+    <div class="rm-swatch">${ROW_PALETTE.map((c) =>
+      `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join("")}
+      <input id="rmBg" type="color" value="${cur.bg || "#334155"}" title="${esc(t("rm_bg_custom"))}" />
+      <button class="swatch swatch-none" data-c="" title="${esc(t("rm_clear"))}">✕</button>
+    </div>
+    <div class="rm-actions">
+      <button id="rmSave" class="mini primary">${esc(t("rm_save"))}</button>
+      <button id="rmClose" class="mini">${esc(t("rm_cancel"))}</button>
+    </div>`;
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.min(ev.clientX, window.innerWidth - rect.width - 8) + "px";
+  menu.style.top = Math.min(ev.clientY, window.innerHeight - rect.height - 8) + "px";
+  let bg = cur.bg || null;
+  const swatches = menu.querySelectorAll(".swatch");
+  const paintSel = () => swatches.forEach((s) => s.classList.toggle("sel", s.dataset.c === (bg || "")));
+  paintSel();
+  swatches.forEach((s) => s.onclick = () => {
+    bg = s.dataset.c || null;
+    if (!bg && s.classList.contains("swatch-none")) bg = null;
+    paintSel();
+    if (!bg) return;
+    const colorInput = menu.querySelector("#rmBg");
+    colorInput.value = bg;
+  });
+  menu.querySelector("#rmBg").oninput = (e2) => { bg = e2.target.value; paintSel(); };
+  const close = () => { menu.remove(); document.removeEventListener("click", onOut, true); };
+  const onOut = (e2) => { if (!menu.contains(e2.target)) close(); };
+  setTimeout(() => document.addEventListener("click", onOut, true), 0);
+  menu.querySelector("#rmClose").onclick = close;
+  menu.querySelector("#rmSave").onclick = () => {
+    const name = menu.querySelector("#rmName").value.trim();
+    if (!cfgP.labels) cfgP.labels = {};
+    if (name) cfgP.labels[addr] = name; else delete cfgP.labels[addr];
+    if (!cfgP.rowStyles) cfgP.rowStyles = {};
+    if (bg) {
+      cfgP.rowStyles[addr] = { bg, fg: SlaveUtils.autoFg(bg) };
+    } else delete cfgP.rowStyles[addr];
+    if (!Object.keys(cfgP.rowStyles).length) delete cfgP.rowStyles;
+    close();
+    apply();
+    footer(name || bg ? t("rm_saved") : t("rm_cleared"));
+  };
+  menu.addEventListener("keydown", (e2) => { if (e2.key === "Escape") close(); });
+  menu.querySelector("#rmName").focus();
 }
 
 function initTrendUi() {
