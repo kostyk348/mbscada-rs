@@ -343,11 +343,16 @@
             <label><span data-i="sl_gen_period">Период, с</span> <input id="slGenPeriod" type="number" value="10" /></label>
             <span class="hint" data-i="sl_gen_note"></span>
           </div>
+          <div id="slTables"><!-- карточка-таблица на каждый slave-ID банка --></div>
           <div class="card">
-            <table class="regtable">
-              <thead><tr><th data-i="th_addr">Адрес</th><th data-i="th_value">Значение</th><th data-i="sl_th_raw">Регистры</th></tr></thead>
-              <tbody id="slBody"></tbody>
-            </table>
+            <h3 class="al-head"><span data-i="sl_mon_title">Монитор обмена (сырые кадры)</span>
+              <span class="spacer"></span>
+              <label title="Фильтр по коду функции Modbus"><span data-i="lf_func">Функция</span>
+                <select id="slLogFunc"><option value="" data-i="lf_all">все</option></select></label>
+              <label title="Фильтр по slave/unit ID"><span data-i="lf_unit">Устройство</span>
+                <select id="slLogUnit"><option value="" data-i="lf_all">все</option></select></label>
+            </h3>
+            <div id="slLog" class="log sllog" data-i="sl_mon_hint"></div>
           </div>
         </div>
       </section>
@@ -456,6 +461,23 @@
     <script src="i18n.js"></script>
     <script src="bits.js"></script>
     <script src="slave-utils.js"></script>
+    <script src="trend.js"></script>
     <script src="main.js"></script>
-  </body>
+  
+  <!-- Тренд: значения из архива движка (клик по спарклайну или двойной клик по строке). -->
+  <div id="trendModal" class="trend-modal" hidden>
+    <div class="trend-box">
+      <div class="trend-head">
+        <b id="trendTitle">тренд</b>
+        <div class="trend-ranges" id="trendRanges"></div>
+        <button id="trendCsv" class="mini" data-it="trend_csv_title" data-i="trend_csv">CSV</button>
+        <button id="trendClose" class="mini" title="закрыть (Esc)">✕</button>
+      </div>
+      <div class="trend-body">
+        <svg id="trendSvg" class="trend-svg" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="trend-foot" id="trendFoot"></div>
+    </div>
+  </div>
+</body>
 </html>

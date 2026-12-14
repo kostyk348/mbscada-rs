@@ -153,6 +153,8 @@ struct SlaveRun {
     unit: u8,
     /// Status-line text: `0.0.0.0:10502` or `COM3 @ 9600 8E1`.
     desc: String,
+    /// Raw-монитор обмена slave-сервера (кадры RX/TX, v1.10 — отзыв).
+    log: Option<mb_sim::net::SimLog>,
     /// TCP bind port (for the restart-if-changed check; 0 in serial mode).
     port: u16,
     /// Serial settings as requested (None in TCP modes).
@@ -331,6 +333,7 @@ fn slave_start(
         }
         b
     };
+    let simlog = mb_sim::net::new_sim_log();
 
     let (bank, serial_sim, tcp, serialsrv, desc, serial_cfg) = match mode.as_str() {
         "serial" => {
@@ -349,7 +352,7 @@ fn slave_start(
                 stop_bits: d.stop_bits,
             };
             let sim = Arc::new(Mutex::new(Sim::with_sizes(primary, area)));
-            let srv = mb_sim::net::serve_serial_shared(Arc::clone(&sim), &p)
+            let srv = mb_sim::net::serve_serial_shared_monitored(Arc::clone(&sim), &p, Some(Arc::clone(&simlog)))
                 .map_err(|e| e.to_string())?;
             let desc = srv.desc.clone();
             (Arc::new(Mutex::new(bank_struct)), Some(sim), None, Some(srv), desc, Some(d))
@@ -358,9 +361,9 @@ fn slave_start(
             let bind = format!("0.0.0.0:{port}");
             let rtu = mode == "rtutcp";
             let server = if rtu {
-                mb_sim::net::serve_bank_rtu(bank_struct, &bind)
+                mb_sim::net::serve_bank_rtu_monitored(bank_struct, &bind, Some(Arc::clone(&simlog)))
             } else {
-                mb_sim::net::serve_bank(bank_struct, &bind)
+                mb_sim::net::serve_bank_monitored(bank_struct, &bind, Some(Arc::clone(&simlog)))
             }
             .map_err(|e| format!("порт {port} занять не удалось: {e}"))?;
             let desc = server.addr.to_string();
@@ -389,8 +392,47 @@ fn slave_start(
         desc,
         port,
         serial_cfg,
+        log: Some(simlog),
     });
     Ok(st)
+}
+
+/// Строка raw-монитора slave-сервера (кадр запроса/ответа).
+#[derive(Clone, Serialize)]
+struct SlaveLogDto {
+    ts_ms: u64,
+    dir: String,
+    func: Option<u8>,
+    unit: Option<u8>,
+    ok: bool,
+    text: String,
+}
+
+/// Raw-монитор обмена slave-сервера: последние до 500 кадров, новые первыми.
+/// UI сам фильтрует по функции и unit и диффит по верхней строке.
+#[tauri::command]
+fn slave_log(slave: State<SlaveState>) -> Vec<SlaveLogDto> {
+    let g = slave.run.lock().map_err(|_| "lock".to_string()).ok();
+    let Some(run) = g.as_deref().and_then(|g| g.as_ref()) else {
+        return Vec::new();
+    };
+    let Some(log) = run.log.as_ref() else {
+        return Vec::new();
+    };
+    let Ok(buf) = log.lock() else {
+        return Vec::new();
+    };
+    buf.iter()
+        .take(500)
+        .map(|e| SlaveLogDto {
+            ts_ms: e.ts_ms,
+            dir: e.dir.to_string(),
+            func: e.func,
+            unit: e.unit,
+            ok: e.ok,
+            text: e.text.clone(),
+        })
+        .collect()
 }
 
 /// Stop the slave simulator and release the port.
@@ -957,6 +999,7 @@ pub fn run() {
             archive_export,
             slave_stop,
             slave_status,
+            slave_log,
             slave_read,
             slave_write,
         ])

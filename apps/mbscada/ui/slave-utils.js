@@ -44,11 +44,21 @@ function uniqueLogValues(log, field) {
   return [...set].sort((a, b) => a - b);
 }
 
+
+/// Какой COM-порт выбрать в селекте симулятора: сохранённый, если он ещё
+/// существует; иначе единственный/первый из списка; иначе пусто. Селект —
+/// источник истины: программный автоселект не порождает change.
+function pickSerialPort(names, configured) {
+  const list = (names || []).filter(Boolean);
+  if (configured && list.includes(configured)) return configured;
+  return list[0] || "";
+}
+
 // Браузер: main.js работает через window.SlaveUtils (classic script, без модулей).
 if (typeof window !== "undefined") {
-  window.SlaveUtils = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues };
+  window.SlaveUtils = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort };
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues };
+  module.exports = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort };
 }

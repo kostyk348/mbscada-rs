@@ -817,10 +817,16 @@ async function fillSlaveSerialPorts(rescan) {
       ports = [{ name: "COM1", detail: "" }, { name: "COM3", detail: "" }];
     }
   }
-  const cur = slaveCfg().serial.port || sel.value;
+  const g = slaveCfg();
+  const cur = g.serial.port || sel.value;
   sel.innerHTML = ports.map((p) => `<option value="${p.name}">${p.name}${p.detail ? " — " + esc(p.detail) : ""}</option>`).join("")
     || `<option value="">${esc(t("sl_ser_none"))}</option>`;
-  if (cur) sel.value = cur;
+  // Автовыбор порта — источник истины селект, а не cfg: программная
+  // установка value не порождает change, из-за этого с единственным COM
+  // порт визуально выбран, а «Запустить» требовал его выбрать (отзыв v1.10).
+  const pick = SlaveUtils.pickSerialPort(ports.map((p) => p.name), g.serial.port);
+  if (pick) sel.value = pick;
+  if (g.serial.port !== pick) { g.serial.port = pick; renderSlaveStatus(); }
   const warn = $("slSerWarn");
   if (warn) warn.hidden = ports.length > 0;
 }
@@ -1217,6 +1223,10 @@ function buildGrid(grid) {
         <td class="${r.quality}">${r.quality}</td><td>${alarm}</td>`;
       tr.title = t("row_write_hint");
       tr.onclick = () => writeRow(p, r);
+      // Тренд: двойной клик по строке или клик по ячейке спарклайна.
+      tr.children[3].title = t("trend_open_hint");
+      tr.children[3].onclick = (ev) => { ev.stopPropagation(); openTrend(p, r); };
+      tr.ondblclick = (ev) => { if (!ev.target.closest(".bitstrip")) openTrend(p, r); };
       // ПКМ по значению — цикл dec → hex → bin для этой ячейки.
       tr.children[2].title = t("disp_hint");
       tr.children[2].oncontextmenu = (ev) => { ev.preventDefault(); cycleRowDisp(p.id, r.addr); };
@@ -1830,6 +1840,7 @@ function wireForms() {
   const sbs = $("slBtnStart");
   if (sbs) sbs.onclick = slaveStart;
   bindLogFilters();
+  bindSlaveLogFilters();
   fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
   if (sbp) sbp.onclick = slaveStop;
@@ -1858,7 +1869,7 @@ function wireForms() {
         footer(t("sl_restart_hint"));
       }
       if (["area", "addr", "qty", "fmt"].includes(key)) {
-        SLV.gridSig = null;
+        for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
         if (SLV.running) slaveRefreshNow();
       }
     };
@@ -2318,7 +2329,7 @@ async function slaveStart() {
     SLV.editUnit = SLV.units.includes(Number(g.editUnit)) ? Number(g.editUnit) : SLV.units[0];
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     fillSlaveUnitSelect();
-    SLV.gridSig = null;
+    for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
     renderSlaveStatus();
     footer(t("sl_started") + st.addr);
     slaveReadAndFill();
@@ -2363,11 +2374,91 @@ async function slaveRefreshNow() {
   try {
     const st = await invoke("slave_status");
     SLV.running = st.running; SLV.addr = st.addr; SLV.unit = st.unit;
+    if (Array.isArray(st.units) && st.units.join() !== SLV.units.join()) {
+      SLV.units = st.units;
+      fillSlaveUnitSelect();
+      for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
+    }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     if (SLV.running) SLV.err = "";
     renderSlaveStatus();
     await slaveReadAndFill();
+    await slaveLogPoll();
   } catch (e) { footer(String(e), true); }
+}
+
+/* ---- Монитор обмена slave-симулятора (raw-кадры, v1.10) ------------------ */
+const SLLOG = { n: 0, top: "", func: "", unit: "" };
+
+function slaveLogKey(e) {
+  return e.ts_ms + "\u0001" + e.dir + "\u0001" + (e.func ?? "") + "\u0001" + (e.unit ?? "") + "\u0001" + e.text;
+}
+
+async function slaveLogPoll() {
+  if (!hasTauri) return;
+  let entries = [];
+  try { entries = await invoke("slave_log"); } catch { return; }
+  fillSlaveLogFilters(entries);
+  renderSlaveLog(entries);
+}
+
+/** Списки значений фильтров монитора — из того, что реально в буфере. */
+function fillSlaveLogFilters(entries) {
+  const f = $("slLogFunc"), u = $("slLogUnit");
+  const funcs = [...new Set(entries.map((e) => e.func).filter((x) => x != null))].sort((a, b) => a - b);
+  const units = [...new Set(entries.map((e) => e.unit).filter((x) => x != null))].sort((a, b) => a - b);
+  if (f) {
+    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
+    f.value = SLLOG.func || "";
+  }
+  if (u) {
+    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
+    u.value = SLLOG.unit || "";
+  }
+}
+
+function renderSlaveLog(entries) {
+  const box = $("slLog");
+  if (!box) return;
+  const log = entries.filter((e) => SlaveUtils.logPass(e, SLLOG.func, SLLOG.unit));
+  const ent = (e) => slaveLogKey(e);
+  const top = log.length ? ent(log[0]) : "";
+  if (!SLLOG.n || log.length < SLLOG.n || log.slice(0, 80).findIndex((e) => ent(e) === SLLOG.top) === -1) {
+    box.innerHTML = "";
+    for (const e of log.slice(0, 200)) appendSlaveLogLine(box, e);
+    SLLOG.n = Math.min(log.length, 200); SLLOG.top = top;
+    return;
+  }
+  const knownIdx = log.slice(0, 80).findIndex((e) => ent(e) === SLLOG.top);
+  const frag = document.createDocumentFragment();
+  for (const e of log.slice(0, knownIdx)) appendSlaveLogLine(frag, e);
+  box.insertBefore(frag, box.firstChild);
+  while (box.children.length > 200) box.removeChild(box.lastChild);
+  SLLOG.n = Math.min(log.length, 200); SLLOG.top = top;
+}
+
+function appendSlaveLogLine(frag, e) {
+  const el = document.createElement("div");
+  el.className = "e " + (e.ok ? "" : "bad");
+  const tag = e.func != null
+    ? `<span class="ltag" title="код функции">FC${e.func}</span>${e.unit != null ? `<span class="ltag" title="slave ID">U${e.unit}</span>` : ""}` : "";
+  const time = new Date(e.ts_ms).toLocaleTimeString();
+  el.innerHTML = `<span class="dir">${time}</span><span class="dir">${e.dir}</span>${tag} ${esc(e.text)}`;
+  frag.appendChild(el);
+}
+
+function bindSlaveLogFilters() {
+  const apply = () => {
+    SLLOG.func = ($("slLogFunc") && $("slLogFunc").value) || "";
+    SLLOG.unit = ($("slLogUnit") && $("slLogUnit").value) || "";
+    SLLOG.n = 0; SLLOG.top = "";
+    if (hasTauri) slaveLogPoll();
+  };
+  const f = $("slLogFunc"), u = $("slLogUnit");
+  if (f) f.onchange = apply;
+  if (u) u.onchange = apply;
 }
 
 // Автогенерация значений (синус/пила/шум) в выбранной области — мастеры
@@ -2395,29 +2486,62 @@ function slaveGen() {
   invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, values: vals }).catch(() => {});
 }
 
+/** Таблица на каждый slave-ID банка (как «Таблицы»: одна карточка — одно устройство). */
 async function slaveReadAndFill() {
   const g = slaveCfg();
-  const body = $("slBody");
-  if (!body) return;
+  const wrap = $("slTables");
+  if (!wrap) return;
   const qty = Math.max(1, Math.min(200, Number(g.qty) || 16));
   const start = Math.max(0, Math.min(65535, Number(g.addr) || 0));
   const isBits = g.area === "coils" || g.area === "discrete";
-  const sig = [g.area, start, qty, g.fmt, window.LANG].join("|");
-  if (sig !== SLV.gridSig) {
-    SLV.gridSig = sig;
-    buildSlaveGrid(body, g, start, qty, isBits);
+  const units = (SLV.running && SLV.units && SLV.units.length)
+    ? SLV.units
+    : [Number(g.editUnit) || SLV.editUnit || 1];
+  for (const el of [...wrap.children]) {
+    if (!units.includes(Number(el.dataset.unit))) el.remove();
   }
-  try {
-    const regs = await invoke("slave_read", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, qty });
-    fillSlaveGrid(body, g, start, qty, isBits, regs);
-  } catch { /* slave остановили посреди тика */ }
+  for (const u of units) {
+    const sig = [u, g.area, start, qty, g.fmt, window.LANG].join("|");
+    let card = wrap.querySelector(`.card[data-unit="${u}"]`);
+    if (!card) {
+      card = slaveTableCard(u, units.length > 1);
+      wrap.appendChild(card);
+    }
+    if (card._sig !== sig) {
+      card._sig = sig;
+      buildSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, u);
+    }
+    try {
+      const regs = await invoke("slave_read", { unit: u, area: g.area, start, qty });
+      fillSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, regs);
+    } catch { /* slave остановили посреди тика */ }
+  }
+}
+
+function slaveTableCard(unit, showTitle) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.unit = String(unit);
+  const head = document.createElement("h3");
+  head.className = "al-head";
+  head.textContent = `Slave ${unit}`;
+  head.hidden = !showTitle;
+  const table = document.createElement("table");
+  table.className = "regtable";
+  table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_value")}</th><th>${t("sl_th_raw")}</th></tr></thead>`;
+  const body = document.createElement("tbody");
+  table.appendChild(body);
+  card.appendChild(head);
+  card.appendChild(table);
+  return card;
 }
 
 function slaveStep(g, isBits) { return isBits ? 1 : fmtRegs(g.fmt); }
 
-function buildSlaveGrid(body, g, start, qty, isBits) {
+function buildSlaveGrid(body, g, start, qty, isBits, unit) {
   const step = slaveStep(g, isBits);
   const nRows = Math.max(1, Math.ceil(qty / step));
+  const unitOf = () => unit != null ? unit : (Number(g.editUnit) || SLV.editUnit);
   body.innerHTML = "";
   for (let i = 0; i < nRows; i++) {
     const addr = start + i * step;
@@ -2428,7 +2552,7 @@ function buildSlaveGrid(body, g, start, qty, isBits) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.onchange = async () => {
-        try { await invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
+        try { await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
         catch (e) { footer(String(e), true); }
       };
       valTd.appendChild(cb);
@@ -2440,7 +2564,7 @@ function buildSlaveGrid(body, g, start, qty, isBits) {
       inp.onchange = async () => {
         try {
           const regs = regEncode(inp.value, g.fmt);
-          await invoke("slave_write", { area: g.area, start: addr, values: regs });
+          await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: regs });
           slaveReadAndFill();
         } catch (e) { footer(String(e), true); }
       };
@@ -2457,7 +2581,7 @@ function fillSlaveGrid(body, g, start, qty, isBits, regs) {
   const nRows = Math.max(1, Math.ceil(qty / step));
   for (let i = 0; i < nRows; i++) {
     const tr = body.children[i];
-    if (!tr) { SLV.gridSig = null; return; }
+    if (!tr) { return; }
     const slice = regs.slice(i * step, (i + 1) * step);
     if (isBits) {
       if (tr._input !== document.activeElement) tr._input.checked = (Number(slice[0]) || 0) !== 0;
@@ -3108,3 +3232,143 @@ async function demoProject() {
 }
 
 boot();
+
+
+/* ==================== Тренд по архиву (модалка) ==================== */
+// Клик по спарклайну или двойной клик по строке — история значения из
+// on-disk архива движка: авто-прореживание до 600 точек, 3 диапазона,
+// CSV-экспорт. Без Tauri/архива — подсказка вместо графика.
+
+const trendSt = { poll: null, row: null, range: "1h", timer: null };
+
+function trendRangeMs(key) {
+  const r = (window.Trend ? window.Trend.TREND_RANGES : []).find((x) => x.key === key);
+  return r ? r.ms : 3600000;
+}
+
+async function trendLoad() {
+  const { poll, row, range } = trendSt;
+  const now = Date.now();
+  try {
+    trendSt.samples = await invoke("archive_trend", {
+      pollId: poll.id, addr: row.addr,
+      fromMs: now - trendRangeMs(range), toMs: now, maxPoints: 600,
+    });
+  } catch (e) { trendSt.samples = []; trendFootNote(String(e)); }
+  renderTrend();
+}
+
+function trendFootNote(msg) {
+  const foot = document.getElementById("trendFoot");
+  if (foot) foot.textContent = msg;
+}
+
+function renderTrend() {
+  const T = window.Trend;
+  const svg = document.getElementById("trendSvg");
+  const title = document.getElementById("trendTitle");
+  const foot = document.getElementById("trendFoot");
+  if (!T || !svg) return;
+  const { poll, row, samples } = trendSt;
+  title.textContent = `${(row && row.name) || ""} — ${poll.addrLabel || ""}${row ? row.disp_addr : ""}`;
+  const W = svg.clientWidth || 860, H = svg.clientHeight || 240;
+  const range = T.valueRange(samples);
+  const pts = T.toPoints(samples, W, H, range);
+  if (!pts.length) {
+    svg.innerHTML = `<text x="20" y="${H / 2}" class="axis">${t("trend_no_data")}</text>`;
+    foot.textContent = t("trend_hint_archive");
+    return;
+  }
+  const line = T.pathOf(pts);
+  const area = line + ` L${pts[pts.length - 1][0]} ${H} L${pts[0][0]} ${H} Z`;
+  // Оси: 4 подписи времени и min/max значения.
+  const n = samples.length;
+  const t0 = samples[0].ts_ms, t1 = samples[n - 1].ts_ms;
+  const axisX = [0, 1 / 3, 2 / 3, 1].map((f) => {
+    const x = (f * W).toFixed(0);
+    const lab = T.timeLabel(t0 + f * (t1 - t0));
+    const anchor = f === 0 ? "start" : f === 1 ? "end" : "middle";
+    return `<text x="${x}" y="${H - 4}" class="axis" text-anchor="${anchor}">${lab}</text>`;
+  }).join("");
+  const axisY = [
+    `<text x="6" y="12" class="axis">${T.fmtValue(range.max)}</text>`,
+    `<text x="6" y="${H - 16}" class="axis">${T.fmtValue(range.min)}</text>`,
+  ].join("");
+  const gridY = [H * 0.25, H * 0.5, H * 0.75].map((y) =>
+    `<line x1="0" y1="${y.toFixed(0)}" x2="${W}" y2="${y.toFixed(0)}" class="grid"/>`).join("");
+  svg.innerHTML = `${gridY}<path d="${area}" class="area"/><path d="${line}" class="line"/>${axisX}${axisY}`;
+  const st = T.stats(samples);
+  if (st) {
+    foot.innerHTML = `<span>${t("trend_n")} <b>${st.count}</b></span><span>min <b>${T.fmtValue(st.min)}</b></span>` +
+      `<span>max <b>${T.fmtValue(st.max)}</b></span><span>avg <b>${T.fmtValue(st.avg)}</b></span>` +
+      `<span>${t("trend_last")} <b>${T.fmtValue(st.last)}</b></span>`;
+  }
+}
+
+function trendRangesUi() {
+  const box = document.getElementById("trendRanges");
+  if (!box || !window.Trend) return;
+  box.innerHTML = "";
+  for (const r of window.Trend.TREND_RANGES) {
+    const b = document.createElement("button");
+    b.className = "mini" + (r.key === trendSt.range ? " active" : "");
+    b.textContent = r.ru;
+    b.onclick = () => { trendSt.range = r.key; trendRangesUi(); trendLoad(); };
+    box.appendChild(b);
+  }
+}
+
+async function trendExportCsv() {
+  const { poll, range } = trendSt;
+  if (!hasTauri) { footer(t("csv_only_tauri"), true); return; }
+  try {
+    const path = await invoke("plugin:dialog|save", {
+      options: {
+        title: t("trend_csv_dialog"),
+        defaultPath: `trend-${poll.id}-${(trendSt.row.addr || 0)}.csv`,
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      },
+    });
+    if (!path) { footer(t("csv_cancelled")); return; }
+    const now = Date.now();
+    const n = await invoke("archive_export", {
+      path, pollId: poll.id, fromMs: now - trendRangeMs(range), toMs: now,
+    });
+    footer(t("trend_csv_saved").replace("$N", String(n)));
+  } catch (e) { footer(String(e), true); }
+}
+
+function trendClose() {
+  if (trendSt.timer) { clearInterval(trendSt.timer); trendSt.timer = null; }
+  const m = document.getElementById("trendModal");
+  if (m) m.hidden = true;
+}
+
+function openTrend(poll, row) {
+  trendSt.poll = poll; trendSt.row = row; trendSt.samples = [];
+  const m = document.getElementById("trendModal");
+  if (!m) return;
+  m.hidden = false;
+  trendRangesUi();
+  renderTrend();
+  if (hasTauri) {
+    trendLoad();
+    if (trendSt.timer) clearInterval(trendSt.timer);
+    trendSt.timer = setInterval(trendLoad, 2000);
+  } else {
+    trendFootNote(t("trend_hint_archive"));
+  }
+}
+
+function initTrendUi() {
+  const close = document.getElementById("trendClose");
+  const csv = document.getElementById("trendCsv");
+  const modal = document.getElementById("trendModal");
+  if (close) close.onclick = trendClose;
+  if (csv) csv.onclick = trendExportCsv;
+  if (modal) modal.onclick = (ev) => { if (ev.target === modal) trendClose(); };
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && modal && !modal.hidden) trendClose(); });
+  window.addEventListener("resize", () => { if (modal && !modal.hidden) renderTrend(); });
+}
+
+initTrendUi();
