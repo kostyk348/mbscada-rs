@@ -91,6 +91,31 @@ pub struct RowView {
     pub blink: bool,
 }
 
+/// Качество значения строки — Copy-версия строки `quality` из `RowView`
+/// ("good" | "bad" | "off"). OPC-серверу нужен не String на каждый Read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Good,
+    Bad,
+    Off,
+}
+
+fn quality_of(s: &str) -> Quality {
+    match s {
+        "good" => Quality::Good,
+        "off" => Quality::Off,
+        _ => Quality::Bad,
+    }
+}
+
+/// Ячейка строки (poll + addr) без текстовых полей: для OPC-сервера.
+#[derive(Debug, Clone, Copy)]
+pub struct RowCell {
+    pub raw: u16,
+    pub scaled: f64,
+    pub quality: Quality,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PollView {
     pub id: u32,
@@ -531,6 +556,34 @@ impl Engine {
         let g = self.inner.lock().ok()?;
         let rows = g.rows.get(&poll_id)?;
         rows.iter().find(|r| r.addr == addr).map(|r| r.scaled)
+    }
+
+    /// Ячейка строки для OPC-сервера: сырой регистр (биты), масштабированное
+    /// значение и качество — Copy-структура без клонирования снапшота.
+    pub fn row_cell(&self, poll_id: u32, addr: u16) -> Option<RowCell> {
+        let g = self.inner.lock().ok()?;
+        let rows = g.rows.get(&poll_id)?;
+        rows.iter().find(|r| r.addr == addr).map(|r| RowCell {
+            raw: r.raw,
+            scaled: r.scaled,
+            quality: quality_of(&r.quality),
+        })
+    }
+
+    /// Значение вычисляемого тэга по имени: (value, ok). None — тэга нет.
+    pub fn computed_value(&self, name: &str) -> Option<(f64, bool)> {
+        let g = self.inner.lock().ok()?;
+        eval_computed(&g)
+            .into_iter()
+            .find(|c| c.name == name)
+            .map(|c| (c.value, c.ok))
+    }
+
+    /// Статус соединения для OPC-узлов: (online, tx, errors). None — нет такого.
+    pub fn conn_status(&self, conn_id: &str) -> Option<(bool, u64, u64)> {
+        let g = self.inner.lock().ok()?;
+        let s = g.stats.get(conn_id)?;
+        Some((s.online, s.tx, s.errors))
     }
 
     /// Строки опроса как (addr, scaled) — для построения адресного пространства.

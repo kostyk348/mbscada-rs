@@ -23,8 +23,8 @@ pub mod transport;
 pub use coalesce::{merge_polls, SYNTH_ID_BASE};
 
 pub use engine::{
-    CommEntry, ComputedView, ConnStats, ConnView, Engine, EngineCfg, PollStats, PollView, RowView,
-    Snapshot,
+    CommEntry, ComputedView, ConnStats, ConnView, Engine, EngineCfg, PollStats, PollView, Quality,
+    RowCell, RowView, Snapshot,
 };
 pub use format::{decode, display, Fmt};
 pub use import::{import_paths, ImportResult};
