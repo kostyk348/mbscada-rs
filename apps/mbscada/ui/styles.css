@@ -138,6 +138,21 @@ button.accent { background: var(--accent-dim); border-color: rgba(76, 194, 255, 
 button.accent:hover { background: rgba(76, 194, 255, 0.22); }
 
 select, input { font: inherit; color: var(--text); }
+/* Тёмный фон по умолчанию: без него WebView2 рисует белый фон под полями,
+   и белый текст на нём невидим (отзыв: «не видно имя»). */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select, textarea {
+  background: var(--field-bg);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+input::placeholder { color: var(--muted); opacity: 1; }
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+input[type="checkbox"]:focus { box-shadow: none; outline: 1px solid var(--accent); }
 select { background: var(--field-bg); border: 1px solid var(--line-strong);
   border-radius: var(--r-md); }
 option { background: var(--panel); color: var(--text); }
@@ -528,7 +543,8 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
   text-overflow: ellipsis; white-space: nowrap; }
 .rowmenu .rm-l { display: flex; align-items: center; gap: 6px; font-size: 11px;
   color: var(--muted); margin-bottom: 6px; }
-.rowmenu input[type="text"] { flex: 1; }
+.rowmenu input[type="text"] { flex: 1; background: var(--field-bg); color: var(--text);
+  border: 1px solid var(--line-strong); padding: 3px 6px; }
 .rowmenu .rm-swatch { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; align-items: center; }
 .rowmenu .swatch { width: 22px; height: 22px; border-radius: 4px; border: 2px solid transparent;
   padding: 0; cursor: pointer; color: #fff; font-size: 11px; }

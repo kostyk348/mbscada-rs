@@ -3617,4 +3617,8 @@ function initTrendUi() {
   window.addEventListener("resize", () => { if (modal && !modal.hidden) renderTrend(); });
 }
 
-initTrendUi();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initTrendUi);
+} else {
+  initTrendUi();
+}
