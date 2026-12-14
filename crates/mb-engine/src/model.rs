@@ -216,6 +216,19 @@ pub struct Poll {
     /// Lets "Save as Modbus Poll" keep the original bytes.
     #[serde(default)]
     pub source: String,
+    /// Статичный цвет строк по адресу ("40100" → fg/bg), задаваемый прямо в
+    /// таблице (отзыв v1.10). Динамика от правил сильнее; пусто → не сериализуем.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub row_styles: HashMap<String, RowStyle>,
+}
+
+/// Статичный цвет одной строки таблицы.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RowStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
 }
 
 impl Poll {

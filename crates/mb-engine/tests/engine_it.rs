@@ -55,6 +55,7 @@ fn poll(conn_id: &str) -> Poll {
         labels,
         alarms,
         source: String::new(),
+        row_styles: HashMap::new(),
     }
 }
 

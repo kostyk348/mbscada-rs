@@ -53,3 +53,29 @@ test("uniqueLogValues: списки для выпадающих фильтров
   assert.deepEqual(U.uniqueLogValues(log, "unit"), [1, 2]);
   assert.deepEqual(U.uniqueLogValues([], "func"), []);
 });
+
+test("pickSerialPort: единственный COM выбирается сам", () => {
+  const U = require("./slave-utils.js");
+  assert.equal(U.pickSerialPort(["COM3"], ""), "COM3");
+  assert.equal(U.pickSerialPort(["COM3"], undefined), "COM3");
+});
+
+test("pickSerialPort: сохранённый порт жив — остаётся, мёртв — сбрасывается на первый", () => {
+  const U = require("./slave-utils.js");
+  assert.equal(U.pickSerialPort(["COM3", "COM7"], "COM7"), "COM7");
+  assert.equal(U.pickSerialPort(["COM3"], "COM9"), "COM3");
+});
+
+test("pickSerialPort: нет портов — пусто", () => {
+  const U = require("./slave-utils.js");
+  assert.equal(U.pickSerialPort([], "COM3"), "");
+  assert.equal(U.pickSerialPort(null), "");
+});
+
+test("autoFg: контрастный текст для фона", () => {
+  const U = require("./slave-utils.js");
+  assert.equal(U.autoFg("#ffffff"), "#0f172a");
+  assert.equal(U.autoFg("#fff"), "#0f172a");
+  assert.equal(U.autoFg("#001122"), "#ffffff");
+  assert.equal(U.autoFg(""), "#ffffff");
+});

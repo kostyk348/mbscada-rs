@@ -182,6 +182,7 @@ mod tests {
             labels: l,
             alarms: HashMap::new(),
             source: String::new(),
+            row_styles: HashMap::new(),
         }
     }
 

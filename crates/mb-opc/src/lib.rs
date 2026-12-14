@@ -670,6 +670,7 @@ mod tests {
             labels,
             alarms: std::collections::HashMap::new(),
             source: String::new(),
+            row_styles: std::collections::HashMap::new(),
         }
     }
 

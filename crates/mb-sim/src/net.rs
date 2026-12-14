@@ -15,9 +15,10 @@ use mb_proto::{mbap, rtu};
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A running simulator: its bound address and shared device state.
 pub struct SimServer {
@@ -369,6 +370,15 @@ pub fn serve_serial_shared(
     sim: Arc<Mutex<Sim>>,
     p: &SerialParams,
 ) -> std::io::Result<SerialServer> {
+    serve_serial_shared_monitored(sim, p, None)
+}
+
+/// Physical serial line with exchange monitoring (`Some(log)`).
+pub fn serve_serial_shared_monitored(
+    sim: Arc<Mutex<Sim>>,
+    p: &SerialParams,
+    log: Option<SimLog>,
+) -> std::io::Result<SerialServer> {
     let port = open_serial(p)?; // fail fast: busy / missing port
     let stop = Arc::new(AtomicBool::new(false));
     let desc = format!(
@@ -376,7 +386,7 @@ pub fn serve_serial_shared(
         p.port, p.baud, p.data_bits, p.parity, p.stop_bits
     );
     let stop2 = Arc::clone(&stop);
-    thread::spawn(move || serial_loop(port, sim, stop2));
+    thread::spawn(move || serial_loop(port, sim, stop2, log));
     Ok(SerialServer { stop, desc })
 }
 
@@ -384,6 +394,7 @@ fn serial_loop(
     mut port: Box<dyn serialport::SerialPort>,
     sim: Arc<Mutex<Sim>>,
     stop: Arc<AtomicBool>,
+    log: Option<SimLog>,
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 512];
@@ -424,7 +435,7 @@ fn serial_loop(
                 Ok(g) => g,
                 Err(_) => break,
             };
-            process_serial_buf(&mut s, &mut buf, &mut replies);
+            process_serial_buf(&mut s, &mut buf, &mut replies, log.as_ref());
         }
         if buf.is_empty() {
             first_byte = None;
@@ -455,7 +466,12 @@ fn strip_own_echo(buf: &mut Vec<u8>, last_tx: &[u8]) {
 /// one byte in, so garbage before a valid frame never blocks it; the same
 /// applies to unknown function bytes. Incomplete input stays for the next read
 /// (and the 300 ms silence guard clears it if the master died mid-frame).
-fn process_serial_buf(sim: &mut Sim, buf: &mut Vec<u8>, replies: &mut Vec<Vec<u8>>) {
+fn process_serial_buf(
+    sim: &mut Sim,
+    buf: &mut Vec<u8>,
+    replies: &mut Vec<Vec<u8>>,
+    log: Option<&SimLog>,
+) {
     loop {
         if buf.is_empty() {
             return;
@@ -467,7 +483,23 @@ fn process_serial_buf(sim: &mut Sim, buf: &mut Vec<u8>, replies: &mut Vec<Vec<u8
                 // check can tell where the real frame starts.
                 if rtu::parse(&buf[..need]).is_ok() {
                     let frame: Vec<u8> = buf.drain(..need).collect();
+                    let (runit, rpdu) = match rtu::parse(&frame) {
+                        Ok((u, p)) => (Some(u), Some(p)),
+                        Err(_) => (None, None),
+                    };
+                    if let (Some(u), Some(p)) = (runit, rpdu.as_deref()) {
+                        let (func, _ok, text) = pdu_desc(p);
+                        log_push(&log.map(|l| Arc::clone(l)), "RX", func, Some(u), true, text);
+                    }
                     if let Some(out) = handle_frame(sim, &frame, true) {
+                        let txp = rtu::parse(&out).ok().map(|(_, p)| p);
+                        match txp {
+                            Some(p) => {
+                                let (func, ok, text) = pdu_desc(&p);
+                                log_push(&log.map(|l| Arc::clone(l)), "TX", func, runit, ok, text);
+                            }
+                            None => log_push(&log.map(|l| Arc::clone(l)), "TX", None, runit, false, "ответ не разобран".into()),
+                        }
                         replies.push(out);
                     }
                 } else {
@@ -526,6 +558,73 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn monitored_bank_logs_rx_tx() {
+        let mut bank = crate::SimBank::new();
+        bank.add_unit(1, crate::DataSizes::uniform(16));
+        bank.get_mut(1).unwrap().holding[0] = 77;
+        let log = new_sim_log();
+        let server = serve_bank_monitored(bank, "127.0.0.1:0", Some(Arc::clone(&log))).expect("bind");
+        let mut s = TcpStream::connect(server.addr).expect("connect");
+        let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+
+        let pdu = Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+        let frame = mbap::MbapFrame { transaction: 1, unit: 1, pdu }.encode();
+        s.write_all(&frame).unwrap();
+        s.flush().unwrap();
+        let mut head = vec![0u8; 6];
+        s.read_exact(&mut head).unwrap();
+        let total = mbap::frame_len(&head).unwrap();
+        let mut rest = vec![0u8; total - 6];
+        s.read_exact(&mut rest).unwrap();
+
+        thread::sleep(Duration::from_millis(80));
+        let g = log.lock().unwrap();
+        assert!(g.len() >= 2, "RX и TX записаны: {}", g.len());
+        let rx = g.iter().find(|e| e.dir == "RX").expect("RX есть");
+        assert_eq!(rx.func, Some(3));
+        assert_eq!(rx.unit, Some(1));
+        assert_eq!(rx.text, "FC3 addr=0 qty=1");
+        let tx = g.iter().find(|e| e.dir == "TX").expect("TX есть");
+        assert_eq!(tx.func, Some(3));
+        assert_eq!(tx.unit, Some(1));
+        assert!(tx.ok);
+        server.stop();
+    }
+
+    #[test]
+    fn monitored_bank_logs_exception_and_silence() {
+        let mut bank = crate::SimBank::new();
+        bank.add_unit(1, crate::DataSizes::uniform(4)); // диапазон 0..3
+        let log = new_sim_log();
+        let server = serve_bank_rtu_monitored(bank, "127.0.0.1:0", Some(Arc::clone(&log))).expect("bind");
+        let mut s = TcpStream::connect(server.addr).expect("connect");
+        let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+
+        // exception 02: адрес вне диапазона
+        let pdu = Request::ReadHoldingRegisters { addr: 20, qty: 1 }.encode();
+        let frame = rtu::encode(1, &pdu);
+        s.write_all(&frame).unwrap();
+        s.flush().unwrap();
+        let mut resp = vec![0u8; 5];
+        s.read_exact(&mut resp).unwrap(); // exception-ответ RTU: unit+func(0x83)+exc+CRC
+        // молчание: неизвестный unit 9 (read timeout)
+        let pdu = Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+        s.write_all(&rtu::encode(9, &pdu)).unwrap();
+        s.flush().unwrap();
+        let _ = s.read(&mut [0u8; 4]);
+
+        thread::sleep(Duration::from_millis(80));
+        let g = log.lock().unwrap();
+        let exc = g.iter().find(|e| e.dir == "TX" && !e.ok && e.unit == Some(1)).expect("exception записан");
+        assert_eq!(exc.text, "exc 02", "текст exception: {}", exc.text);
+        assert_eq!(exc.func, Some(3));
+        let silent = g.iter().find(|e| e.dir == "TX" && e.unit == Some(9)).expect("молчание записано");
+        assert!(!silent.ok);
+        assert!(silent.text.contains("9"), "текст молчания: {}", silent.text);
+        server.stop();
+    }
 
     #[test]
     fn bank_serves_two_units_independently() {
@@ -624,7 +723,7 @@ mod tests {
         let req = Request::ReadHoldingRegisters { addr: 0, qty: 2 }.encode();
         buf.extend(rtu::encode(1, &req));
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
         assert_eq!(replies.len(), 1, "garbage prefix skipped, frame served");
         let expect = mb_proto::pdu::decode_response(&rtu::parse(&replies[0]).unwrap().1).unwrap();
         assert_eq!(expect, Response::Registers(vec![0, 0]));
@@ -647,7 +746,7 @@ mod tests {
         let mut buf = frame;
         buf.extend_from_slice(&good);
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
         assert_eq!(replies.len(), 1, "bad-CRC frame dropped, good one served");
         assert_eq!(sim.holding[5], 88, "write after the dropped frame applied");
         assert!(
@@ -667,11 +766,11 @@ mod tests {
         let (head, _tail) = frame.split_at(frame.len() - 1);
         let mut buf = head.to_vec();
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
         assert!(replies.is_empty(), "incomplete frame not served");
         assert_eq!(buf.len(), head.len(), "bytes kept for the next read");
         buf.push(*frame.last().unwrap());
-        process_serial_buf(&mut sim, &mut buf, &mut replies);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
         assert_eq!(replies.len(), 1, "frame served once complete");
     }
 
@@ -689,7 +788,7 @@ mod tests {
         let mut buf = a;
         buf.extend_from_slice(&b);
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
         assert_eq!(replies.len(), 2, "both frames served from one read");
         assert_eq!((sim.holding[0], sim.holding[1]), (10, 20));
     }
@@ -743,6 +842,80 @@ mod tests {
     }
 }
 
+// ---------------------------------------------------------------- монитор обмена (raw log)
+
+/// Одна строка raw-монитора slave-сервера: запрос или ответ кадром.
+/// Время — эпоха в мс: UI сам форматирует по своему часовому поясу.
+#[derive(Clone, Debug)]
+pub struct SimLogEntry {
+    pub ts_ms: u64,
+    /// "RX" — запрос мастера, "TX" — ответ slave.
+    pub dir: &'static str,
+    /// Код функции запроса (без 0x80); None — кадр не разобран.
+    pub func: Option<u8>,
+    /// Slave ID из кадра; None — кадр не разобран.
+    pub unit: Option<u8>,
+    /// true — нормальный ответ; false — exception/молчание/мусор.
+    pub ok: bool,
+    pub text: String,
+}
+
+/// Кольцевой буфер raw-монитора (общий между сервером и UI-командой).
+pub type SimLog = Arc<Mutex<VecDeque<SimLogEntry>>>;
+
+/// Новый пустой буфер монитора (ёмкость 500, старые вытесняются).
+pub fn new_sim_log() -> SimLog {
+    Arc::new(Mutex::new(VecDeque::new()))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Дописать строку монитора; буфер не роняет сервер при отравленном мьютексе.
+fn log_push(log: &Option<SimLog>, dir: &'static str, func: Option<u8>, unit: Option<u8>, ok: bool, text: String) {
+    if let Some(l) = log {
+        if let Ok(mut g) = l.lock() {
+            g.push_front(SimLogEntry {
+                ts_ms: now_ms(),
+                dir,
+                func,
+                unit,
+                ok,
+                text,
+            });
+            while g.len() > 500 {
+                g.pop_back();
+            }
+        }
+    }
+}
+
+/// Короткое описание PDU-запроса для монитора: `FC3 addr=0 qty=4`,
+/// `FC6 addr=10 val=42`, exception-ответ — `exc 02`.
+fn pdu_desc(pdu: &[u8]) -> (Option<u8>, bool, String) {
+    if pdu.is_empty() {
+        return (None, false, "пустой PDU".into());
+    }
+    let f = pdu[0];
+    if f & 0x80 != 0 {
+        let code = pdu.get(1).copied().unwrap_or(0);
+        return (Some(f & 0x7F), false, format!("exc {code:02}"));
+    }
+    let u16_at = |i: usize| -> u16 { (pdu.get(i).copied().unwrap_or(0) as u16) << 8 | pdu.get(i + 1).copied().unwrap_or(0) as u16 };
+    let text = match f {
+        1..=4 => format!("FC{f} addr={} qty={}", u16_at(1), u16_at(3)),
+        5 | 6 => format!("FC{f} addr={} val={}", u16_at(1), u16_at(3)),
+        15 | 16 => format!("FC{f} addr={} qty={} n={}", u16_at(1), u16_at(3), u16_at(5)),
+        22 => format!("FC{f} addr={} or={} and={}", u16_at(1), u16_at(3), u16_at(5)),
+        _ => format!("FC{f}"),
+    };
+    (Some(f), true, text)
+}
+
 // ---------------------------------------------------------------- банк slave-устройств
 
 /// Сервер с несколькими slave-устройствами (`SimBank`): каждый unit отвечает
@@ -751,6 +924,8 @@ mod tests {
 pub struct BankServer {
     pub addr: std::net::SocketAddr,
     pub bank: Arc<Mutex<crate::SimBank>>,
+    /// Raw-монитор обмена (None — не мониторим).
+    pub log: Option<SimLog>,
     stop: Arc<AtomicBool>,
     clients: Arc<AtomicUsize>,
     streams: Arc<Mutex<Vec<TcpStream>>>,
@@ -777,15 +952,38 @@ impl BankServer {
 
 /// Modbus/TCP (MBAP) сервер с несколькими slave-ID.
 pub fn serve_bank(bank: crate::SimBank, addr: &str) -> std::io::Result<BankServer> {
-    bank_server(bank, addr, false)
+    serve_bank_monitored(bank, addr, None)
+}
+
+/// Modbus/TCP сервер с мониторингом обмена (`Some(log)` — писать кадры).
+pub fn serve_bank_monitored(
+    bank: crate::SimBank,
+    addr: &str,
+    log: Option<SimLog>,
+) -> std::io::Result<BankServer> {
+    bank_server(bank, addr, false, log)
 }
 
 /// RTU-over-TCP сервер с несколькими slave-ID.
 pub fn serve_bank_rtu(bank: crate::SimBank, addr: &str) -> std::io::Result<BankServer> {
-    bank_server(bank, addr, true)
+    serve_bank_rtu_monitored(bank, addr, None)
 }
 
-fn bank_server(bank: crate::SimBank, addr: &str, rtu_mode: bool) -> std::io::Result<BankServer> {
+/// RTU-over-TCP сервер с мониторингом обмена.
+pub fn serve_bank_rtu_monitored(
+    bank: crate::SimBank,
+    addr: &str,
+    log: Option<SimLog>,
+) -> std::io::Result<BankServer> {
+    bank_server(bank, addr, true, log)
+}
+
+fn bank_server(
+    bank: crate::SimBank,
+    addr: &str,
+    rtu_mode: bool,
+    log: Option<SimLog>,
+) -> std::io::Result<BankServer> {
     let listener = TcpListener::bind(addr)?;
     let local = listener.local_addr()?;
     let shared = Arc::new(Mutex::new(bank));
@@ -799,8 +997,9 @@ fn bank_server(bank: crate::SimBank, addr: &str, rtu_mode: bool) -> std::io::Res
         Arc::clone(&stop),
         Arc::clone(&clients),
         Arc::clone(&streams),
+        log.clone(),
     );
-    Ok(BankServer { addr: local, bank: shared, stop, clients, streams })
+    Ok(BankServer { addr: local, bank: shared, log, stop, clients, streams })
 }
 
 fn accept_loop_bank(
@@ -810,6 +1009,7 @@ fn accept_loop_bank(
     stop: Arc<AtomicBool>,
     clients: Arc<AtomicUsize>,
     streams: Arc<Mutex<Vec<TcpStream>>>,
+    log: Option<SimLog>,
 ) {
     thread::spawn(move || {
         let _ = listener.set_nonblocking(true);
@@ -829,9 +1029,10 @@ fn accept_loop_bank(
                     let guard = ClientGuard(Arc::clone(&clients));
                     let stop2 = Arc::clone(&stop);
                     let bank2 = Arc::clone(&bank);
+                    let log2 = log.clone();
                     thread::spawn(move || {
                         let _guard = guard;
-                        let _ = serve_conn_bank(s, bank2, rtu_mode, stop2);
+                        let _ = serve_conn_bank(s, bank2, rtu_mode, stop2, log2);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -848,6 +1049,7 @@ fn serve_conn_bank(
     bank: Arc<Mutex<crate::SimBank>>,
     rtu_mode: bool,
     stop: Arc<AtomicBool>,
+    log: Option<SimLog>,
 ) -> std::io::Result<()> {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 2048];
@@ -874,6 +1076,22 @@ fn serve_conn_bank(
                 break;
             }
             let frame: Vec<u8> = buf.drain(..need).collect();
+            // RX: что спросил мастер (даже если ответа не будет — молчание
+            // неизвестному unit'у тоже видно в мониторе).
+            let rx = match rtu_mode {
+                true => rtu::parse(&frame).ok(),
+                false => mbap::parse(&frame).ok().map(|m| (m.unit, m.pdu)),
+            };
+            let (unit, pdu) = match rx {
+                Some((u, p)) => (Some(u), Some(p)),
+                None => (None, None),
+            };
+            if let (Some(u), Some(p)) = (unit, pdu.as_deref()) {
+                let (func, _ok, text) = pdu_desc(p);
+                log_push(&log, "RX", func, Some(u), true, text);
+            } else {
+                log_push(&log, "RX", None, None, false, "неразборный кадр".into());
+            }
             let out = {
                 let mut g = match bank.lock() {
                     Ok(g) => g,
@@ -882,10 +1100,25 @@ fn serve_conn_bank(
                 handle_bank_frame(&mut g, &frame, rtu_mode)
             };
             if let Some(out) = out {
+                // TX: ответ (exception → ok=false, текст "exc NN").
+                let txp = match rtu_mode {
+                    true => rtu::parse(&out).ok().map(|(_, p)| p),
+                    false => mbap::parse(&out).ok().map(|m| m.pdu),
+                };
+                match txp {
+                    Some(p) => {
+                        let (func, ok, text) = pdu_desc(&p);
+                        log_push(&log, "TX", func, unit, ok, text);
+                    }
+                    None => log_push(&log, "TX", None, unit, false, "ответ не разобран".into()),
+                }
                 if stream.write_all(&out).is_err() {
                     return Ok(());
                 }
                 let _ = stream.flush();
+            } else if let Some(u) = unit {
+                // Молчание: неизвестный unit — норма шины, но в мониторе видно.
+                log_push(&log, "TX", None, Some(u), false, format!("unit {u} молчит (нет в банке)"));
             }
         }
         if buf.len() > 65536 {

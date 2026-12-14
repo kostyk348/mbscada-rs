@@ -491,9 +491,63 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
 .topbar { z-index: 3; }
 .details-open summary { color: var(--text); }
 
+
+/* ---- Тренд (архив → график) -------------------------------------------- */
+.trend-modal { position: fixed; inset: 0; background: rgba(2, 6, 16, .78);
+  display: flex; align-items: center; justify-content: center; z-index: 60; }
+.trend-modal[hidden] { display: none; }
+.trend-box { width: min(920px, 92vw); max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.trend-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border-bottom: 1px solid var(--line); background: var(--head-bg); }
+.trend-head b { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trend-ranges { display: flex; gap: 4px; }
+.trend-ranges button { padding: 3px 9px; font-size: 11px; font-weight: 500; }
+.trend-ranges button.active { border-color: var(--accent); color: var(--accent); background: rgba(34, 211, 238, .08); }
+.trend-body { padding: 8px 12px 4px; min-height: 240px; }
+.trend-svg { width: 100%; height: 240px; display: block; }
+.trend-svg .grid { stroke: var(--row-line); stroke-width: 1; }
+.trend-svg .line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+.trend-svg .area { fill: rgba(34, 211, 238, .10); stroke: none; }
+.trend-svg .axis { fill: var(--muted); font: 10px var(--mono); }
+.trend-foot { padding: 6px 12px 10px; color: var(--muted); font-size: 11px;
+  font-variant-numeric: tabular-nums; display: flex; gap: 14px; flex-wrap: wrap; }
+.trend-foot b { color: var(--text); font-weight: 600; }
+
+/* ---- Монитор обмена slave-симулятора ------------------------------------ */
+.sllog { max-height: 280px; min-height: 120px; font-size: 11px; }
+.sllog .ltag { display: inline-block; padding: 0 4px; margin-right: 4px;
+  border: 1px solid var(--line); border-radius: 3px; font-size: 10px; color: var(--muted); }
+.sllog .bad .text { color: var(--bad); }
+
+/* ---- Меню строки таблицы (имя + цвет, ПКМ по имени) ---------------------- */
+.rowmenu { position: fixed; z-index: 70; min-width: 240px; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.rowmenu .rm-t { font-size: 12px; font-weight: 600; margin-bottom: 8px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.rowmenu .rm-l { display: flex; align-items: center; gap: 6px; font-size: 11px;
+  color: var(--muted); margin-bottom: 6px; }
+.rowmenu input[type="text"] { flex: 1; }
+.rowmenu .rm-swatch { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; align-items: center; }
+.rowmenu .swatch { width: 22px; height: 22px; border-radius: 4px; border: 2px solid transparent;
+  padding: 0; cursor: pointer; color: #fff; font-size: 11px; }
+.rowmenu .swatch.sel { border-color: var(--accent); }
+.rowmenu .swatch-none { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+.rowmenu .rm-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* ---- Перемещаемые таблицы: drag-порядок и плавающие окна ------------------ */
+.card.dragging { opacity: .45; }
+.card.droptarget { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.card.floated { position: fixed; z-index: 45; width: min(560px, 92vw);
+  max-height: 78vh; overflow: auto; box-shadow: 0 14px 40px rgba(0, 0, 0, .5); }
+.card.floated .card-head { position: sticky; top: 0; background: var(--head-bg); }
+.floatbtn { min-width: 28px; }
+
 /* alarm flag inline (main.js injects SVG with this class) */
 .alflag { width: 12px; height: 12px; color: var(--warn); flex: none; vertical-align: -1px; }
 
 /* маленький цветной свотч в списке правил (цвет задаёт JS) */
 .rswatch { display: inline-block; width: 13px; height: 13px; border-radius: var(--r-sm);
   border: 1px solid var(--line-strong); flex: none; }
+

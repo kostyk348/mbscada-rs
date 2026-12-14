@@ -831,10 +831,16 @@ async function fillSlaveSerialPorts(rescan) {
       ports = [{ name: "COM1", detail: "" }, { name: "COM3", detail: "" }];
     }
   }
-  const cur = slaveCfg().serial.port || sel.value;
+  const g = slaveCfg();
+  const cur = g.serial.port || sel.value;
   sel.innerHTML = ports.map((p) => `<option value="${p.name}">${p.name}${p.detail ? " — " + esc(p.detail) : ""}</option>`).join("")
     || `<option value="">${esc(t("sl_ser_none"))}</option>`;
-  if (cur) sel.value = cur;
+  // Автовыбор порта — источник истины селект, а не cfg: программная
+  // установка value не порождает change, из-за этого с единственным COM
+  // порт визуально выбран, а «Запустить» требовал его выбрать (отзыв v1.10).
+  const pick = SlaveUtils.pickSerialPort(ports.map((p) => p.name), g.serial.port);
+  if (pick) sel.value = pick;
+  if (g.serial.port !== pick) { g.serial.port = pick; renderSlaveStatus(); }
   const warn = $("slSerWarn");
   if (warn) warn.hidden = ports.length > 0;
 }
@@ -1203,6 +1209,13 @@ function buildGrid(grid) {
       updateGridTick(true);
     };
     head.appendChild(ds);
+    // Отстыковать таблицу в плавающее окно (отзыв v1.10).
+    const fb = document.createElement("button");
+    fb.className = "fmtsel floatbtn";
+    fb.title = t("float_hint");
+    fb.textContent = "\u25a6";
+    fb.onclick = (e) => { e.stopPropagation(); floatToggle(p.id); };
+    head.appendChild(fb);
     // Save as Modbus Poll (.mbp) — byte-preserving for imported tables.
     const mb = document.createElement("button");
     mb.className = "fmtsel";
@@ -1231,6 +1244,15 @@ function buildGrid(grid) {
         <td class="${r.quality}">${r.quality}</td><td>${alarm}</td>`;
       tr.title = t("row_write_hint");
       tr.onclick = () => writeRow(p, r);
+      // Тренд: двойной клик по строке или клик по ячейке спарклайна.
+      tr.children[3].title = t("trend_open_hint");
+      tr.children[3].onclick = (ev) => { ev.stopPropagation(); openTrend(p, r); };
+      tr.ondblclick = (ev) => { if (!ev.target.closest(".bitstrip")) openTrend(p, r); };
+      // Подпись и цвет строки: двойной клик по имени — переименовать,
+      // ПКМ по имени — имя + цвет (отзыв v1.10).
+      tr.children[1].title = t("row_edit_hint");
+      tr.children[1].ondblclick = (ev) => { ev.stopPropagation(); rowRename(p, r); };
+      tr.children[1].oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); rowMenuShow(ev, p, r); };
       // ПКМ по значению — цикл dec → hex → bin для этой ячейки.
       tr.children[2].title = t("disp_hint");
       tr.children[2].oncontextmenu = (ev) => { ev.preventDefault(); cycleRowDisp(p.id, r.addr); };
@@ -1262,8 +1284,143 @@ function buildGrid(grid) {
     table.appendChild(tb);
     card.appendChild(table);
     grid.appendChild(card);
+    rec.card = card;
     GRID.cards.set(p.id, rec);
+    bindCardDrag(card, head, p.id);
+    // Плавающая таблица (отзыв: «сделайте перемещаемыми»): состояние в
+    // localStorage по workstation, как у окна параметров.
+    if (FLOATS[p.id]) floatApply(p.id);
   }
+}
+
+/* ---- Перемещаемые таблицы: порядок (drag) и плавающие окна ---------------- */
+const FLOATS = (() => {
+  try { return JSON.parse(localStorage.getItem("mbscada.floats") || "{}"); } catch { return {}; }
+})();
+
+function floatSave() {
+  try { localStorage.setItem("mbscada.floats", JSON.stringify(FLOATS)); } catch { /* нет storage */ }
+}
+
+function floatApply(pid) {
+  const rec = GRID.cards.get(pid);
+  if (!rec || !rec.card) return;
+  const card = rec.card;
+  const pos = FLOATS[pid] || { x: 100, y: 80 };
+  card.classList.add("floated");
+  // Не вылезать за края: ширина карточки известна после позиционирования.
+  card.style.left = "0px";
+  card.style.top = "0px";
+  const w = card.offsetWidth || 480;
+  const h = card.offsetHeight || 300;
+  card.style.left = Math.min(Math.max(4, pos.x), Math.max(4, window.innerWidth - w - 8)) + "px";
+  card.style.top = Math.min(Math.max(4, pos.y), Math.max(4, window.innerHeight - h - 8)) + "px";
+  card.style.right = "auto";
+  card.dataset.floated = "1";
+  const fb = card.querySelector(".floatbtn");
+  if (fb) fb.textContent = "\u2756";
+}
+
+function floatToggle(pid) {
+  const rec = GRID.cards.get(pid);
+  if (!rec || !rec.card) return;
+  const card = rec.card;
+  if (card.dataset.floated === "1") {
+    card.classList.remove("floated");
+    card.style.left = card.style.top = card.style.right = "";
+    card.dataset.floated = "";
+    delete FLOATS[pid];
+    floatSave();
+    const grid = $("grid");
+    // вернуть в общий порядок по pollsOrder (проект или снапшот)
+    const order = pollsOrder();
+    const idx = order.findIndex((q) => q.id === pid);
+    let ref = null;
+    if (idx >= 0) {
+      for (let i = idx + 1; i < order.length && !ref; i++) {
+        const c = (GRID.cards.get(order[i].id) || {}).card;
+        if (c && c.dataset.floated !== "1") ref = c;
+      }
+    }
+    grid.insertBefore(card, ref);
+    const fb = card.querySelector(".floatbtn");
+    if (fb) fb.textContent = "\u2588";
+  } else {
+    FLOATS[pid] = { x: Math.round(window.innerWidth * 0.55), y: 90 };
+    floatSave();
+    floatApply(pid);
+  }
+}
+
+/** Эффективный порядок опросов: из проекта, а без него — из снапшота движка. */
+function pollsOrder() {
+  return cfg.polls.length ? cfg.polls : (snap && snap.polls ? snap.polls : []);
+}
+
+function bindCardDrag(card, head, pid) {
+  // Порядок таблиц: drag за шапку. На полях/кнопках drag выключаем.
+  head.draggable = true;
+  for (const el of head.querySelectorAll("select, button, input")) {
+    el.addEventListener("mousedown", () => { head.draggable = false; });
+    el.addEventListener("mouseup", () => { head.draggable = true; });
+  }
+  head.addEventListener("dragstart", (e) => {
+    if (card.dataset.floated === "1") { e.preventDefault(); return; }
+    e.dataTransfer.setData("text/plain", String(pid));
+    e.dataTransfer.effectAllowed = "move";
+    card.classList.add("dragging");
+  });
+  // Плавающее окно таскаем за заголовок (h2).
+  const h2 = head.querySelector("h2");
+  if (h2) {
+    h2.style.cursor = "move";
+    h2.addEventListener("mousedown", (e) => {
+      if (card.dataset.floated !== "1") return;
+      const sx = e.clientX - card.offsetLeft, sy = e.clientY - card.offsetTop;
+      const move = (e2) => {
+        const x = Math.max(4, e2.clientX - sx), y = Math.max(4, e2.clientY - sy);
+        card.style.left = x + "px";
+        card.style.top = y + "px";
+        FLOATS[pid] = { x, y };
+      };
+      const up = () => {
+        floatSave();
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+      e.preventDefault();
+    });
+  }
+  head.addEventListener("dragend", () => card.classList.remove("dragging"));
+  card.addEventListener("dragover", (e) => {
+    if (card.dataset.floated === "1") return;
+    e.preventDefault();
+    card.classList.add("droptarget");
+  });
+  card.addEventListener("dragleave", () => card.classList.remove("droptarget"));
+  card.addEventListener("drop", (e) => {
+    e.preventDefault();
+    card.classList.remove("droptarget");
+    const srcId = Number(e.dataTransfer.getData("text/plain"));
+    if (!srcId || srcId === pid) return;
+    const order = pollsOrder();
+    const from = order.findIndex((q) => q.id === srcId);
+    const to = order.findIndex((q) => q.id === pid);
+    if (from < 0 || to < 0) return;
+    if (cfg.polls.length) {
+      // порядок храним в проекте; без открытого проекта переставляем только DOM
+      const [moved] = cfg.polls.splice(from, 1);
+      cfg.polls.splice(to, 0, moved);
+      apply();
+    } else {
+      const gridEl = $("grid");
+      const toCard = GRID.cards.get(pid).card;
+      gridEl.insertBefore(GRID.cards.get(srcId).card, toCard);
+    }
+    footer(t("grid_reordered"));
+  });
 }
 
 // Per-tick in-place update of every row cell (no DOM replacement at all).
@@ -1292,8 +1449,9 @@ function updateGridTick() {
       } else {
         tr.classList.remove("flashrow");
       }
-      if (r.fg) tr.style.color = r.fg; else tr.style.color = "";
-      if (r.bg) tr.style.background = r.bg; else tr.style.background = "";
+      const rs = cfgP.rowStyles ? cfgP.rowStyles[String(r.addr)] : null;
+      if (r.fg) tr.style.color = r.fg; else tr.style.color = rs && rs.fg ? rs.fg : "";
+      if (r.bg) tr.style.background = r.bg; else tr.style.background = rs && rs.bg ? rs.bg : "";
       cell.val.textContent = rowDispText(cfgP, r, dispModeOf(p.id, r.addr));
       cell.name.textContent = r.name;
       cell.spark.innerHTML = sparklineSvgOnly(p.id, r);
@@ -1844,6 +2002,7 @@ function wireForms() {
   const sbs = $("slBtnStart");
   if (sbs) sbs.onclick = slaveStart;
   bindLogFilters();
+  bindSlaveLogFilters();
   fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
   if (sbp) sbp.onclick = slaveStop;
@@ -1872,7 +2031,7 @@ function wireForms() {
         footer(t("sl_restart_hint"));
       }
       if (["area", "addr", "qty", "fmt"].includes(key)) {
-        SLV.gridSig = null;
+        for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
         if (SLV.running) slaveRefreshNow();
       }
     };
@@ -2332,7 +2491,7 @@ async function slaveStart() {
     SLV.editUnit = SLV.units.includes(Number(g.editUnit)) ? Number(g.editUnit) : SLV.units[0];
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     fillSlaveUnitSelect();
-    SLV.gridSig = null;
+    for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
     renderSlaveStatus();
     footer(t("sl_started") + st.addr);
     slaveReadAndFill();
@@ -2377,11 +2536,91 @@ async function slaveRefreshNow() {
   try {
     const st = await invoke("slave_status");
     SLV.running = st.running; SLV.addr = st.addr; SLV.unit = st.unit;
+    if (Array.isArray(st.units) && st.units.join() !== SLV.units.join()) {
+      SLV.units = st.units;
+      fillSlaveUnitSelect();
+      for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
+    }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     if (SLV.running) SLV.err = "";
     renderSlaveStatus();
     await slaveReadAndFill();
+    await slaveLogPoll();
   } catch (e) { footer(String(e), true); }
+}
+
+/* ---- Монитор обмена slave-симулятора (raw-кадры, v1.10) ------------------ */
+const SLLOG = { n: 0, top: "", func: "", unit: "" };
+
+function slaveLogKey(e) {
+  return e.ts_ms + "\u0001" + e.dir + "\u0001" + (e.func ?? "") + "\u0001" + (e.unit ?? "") + "\u0001" + e.text;
+}
+
+async function slaveLogPoll() {
+  if (!hasTauri) return;
+  let entries = [];
+  try { entries = await invoke("slave_log"); } catch { return; }
+  fillSlaveLogFilters(entries);
+  renderSlaveLog(entries);
+}
+
+/** Списки значений фильтров монитора — из того, что реально в буфере. */
+function fillSlaveLogFilters(entries) {
+  const f = $("slLogFunc"), u = $("slLogUnit");
+  const funcs = [...new Set(entries.map((e) => e.func).filter((x) => x != null))].sort((a, b) => a - b);
+  const units = [...new Set(entries.map((e) => e.unit).filter((x) => x != null))].sort((a, b) => a - b);
+  if (f) {
+    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
+    f.value = SLLOG.func || "";
+  }
+  if (u) {
+    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
+    u.value = SLLOG.unit || "";
+  }
+}
+
+function renderSlaveLog(entries) {
+  const box = $("slLog");
+  if (!box) return;
+  const log = entries.filter((e) => SlaveUtils.logPass(e, SLLOG.func, SLLOG.unit));
+  const ent = (e) => slaveLogKey(e);
+  const top = log.length ? ent(log[0]) : "";
+  if (!SLLOG.n || log.length < SLLOG.n || log.slice(0, 80).findIndex((e) => ent(e) === SLLOG.top) === -1) {
+    box.innerHTML = "";
+    for (const e of log.slice(0, 200)) appendSlaveLogLine(box, e);
+    SLLOG.n = Math.min(log.length, 200); SLLOG.top = top;
+    return;
+  }
+  const knownIdx = log.slice(0, 80).findIndex((e) => ent(e) === SLLOG.top);
+  const frag = document.createDocumentFragment();
+  for (const e of log.slice(0, knownIdx)) appendSlaveLogLine(frag, e);
+  box.insertBefore(frag, box.firstChild);
+  while (box.children.length > 200) box.removeChild(box.lastChild);
+  SLLOG.n = Math.min(log.length, 200); SLLOG.top = top;
+}
+
+function appendSlaveLogLine(frag, e) {
+  const el = document.createElement("div");
+  el.className = "e " + (e.ok ? "" : "bad");
+  const tag = e.func != null
+    ? `<span class="ltag" title="код функции">FC${e.func}</span>${e.unit != null ? `<span class="ltag" title="slave ID">U${e.unit}</span>` : ""}` : "";
+  const time = new Date(e.ts_ms).toLocaleTimeString();
+  el.innerHTML = `<span class="dir">${time}</span><span class="dir">${e.dir}</span>${tag} ${esc(e.text)}`;
+  frag.appendChild(el);
+}
+
+function bindSlaveLogFilters() {
+  const apply = () => {
+    SLLOG.func = ($("slLogFunc") && $("slLogFunc").value) || "";
+    SLLOG.unit = ($("slLogUnit") && $("slLogUnit").value) || "";
+    SLLOG.n = 0; SLLOG.top = "";
+    if (hasTauri) slaveLogPoll();
+  };
+  const f = $("slLogFunc"), u = $("slLogUnit");
+  if (f) f.onchange = apply;
+  if (u) u.onchange = apply;
 }
 
 // Автогенерация значений (синус/пила/шум) в выбранной области — мастеры
@@ -2409,29 +2648,62 @@ function slaveGen() {
   invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, values: vals }).catch(() => {});
 }
 
+/** Таблица на каждый slave-ID банка (как «Таблицы»: одна карточка — одно устройство). */
 async function slaveReadAndFill() {
   const g = slaveCfg();
-  const body = $("slBody");
-  if (!body) return;
+  const wrap = $("slTables");
+  if (!wrap) return;
   const qty = Math.max(1, Math.min(200, Number(g.qty) || 16));
   const start = Math.max(0, Math.min(65535, Number(g.addr) || 0));
   const isBits = g.area === "coils" || g.area === "discrete";
-  const sig = [g.area, start, qty, g.fmt, window.LANG].join("|");
-  if (sig !== SLV.gridSig) {
-    SLV.gridSig = sig;
-    buildSlaveGrid(body, g, start, qty, isBits);
+  const units = (SLV.running && SLV.units && SLV.units.length)
+    ? SLV.units
+    : [Number(g.editUnit) || SLV.editUnit || 1];
+  for (const el of [...wrap.children]) {
+    if (!units.includes(Number(el.dataset.unit))) el.remove();
   }
-  try {
-    const regs = await invoke("slave_read", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, qty });
-    fillSlaveGrid(body, g, start, qty, isBits, regs);
-  } catch { /* slave остановили посреди тика */ }
+  for (const u of units) {
+    const sig = [u, g.area, start, qty, g.fmt, window.LANG].join("|");
+    let card = wrap.querySelector(`.card[data-unit="${u}"]`);
+    if (!card) {
+      card = slaveTableCard(u, units.length > 1);
+      wrap.appendChild(card);
+    }
+    if (card._sig !== sig) {
+      card._sig = sig;
+      buildSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, u);
+    }
+    try {
+      const regs = await invoke("slave_read", { unit: u, area: g.area, start, qty });
+      fillSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, regs);
+    } catch { /* slave остановили посреди тика */ }
+  }
+}
+
+function slaveTableCard(unit, showTitle) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.unit = String(unit);
+  const head = document.createElement("h3");
+  head.className = "al-head";
+  head.textContent = `Slave ${unit}`;
+  head.hidden = !showTitle;
+  const table = document.createElement("table");
+  table.className = "regtable";
+  table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_value")}</th><th>${t("sl_th_raw")}</th></tr></thead>`;
+  const body = document.createElement("tbody");
+  table.appendChild(body);
+  card.appendChild(head);
+  card.appendChild(table);
+  return card;
 }
 
 function slaveStep(g, isBits) { return isBits ? 1 : fmtRegs(g.fmt); }
 
-function buildSlaveGrid(body, g, start, qty, isBits) {
+function buildSlaveGrid(body, g, start, qty, isBits, unit) {
   const step = slaveStep(g, isBits);
   const nRows = Math.max(1, Math.ceil(qty / step));
+  const unitOf = () => unit != null ? unit : (Number(g.editUnit) || SLV.editUnit);
   body.innerHTML = "";
   for (let i = 0; i < nRows; i++) {
     const addr = start + i * step;
@@ -2442,7 +2714,7 @@ function buildSlaveGrid(body, g, start, qty, isBits) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.onchange = async () => {
-        try { await invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
+        try { await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
         catch (e) { footer(String(e), true); }
       };
       valTd.appendChild(cb);
@@ -2454,7 +2726,7 @@ function buildSlaveGrid(body, g, start, qty, isBits) {
       inp.onchange = async () => {
         try {
           const regs = regEncode(inp.value, g.fmt);
-          await invoke("slave_write", { area: g.area, start: addr, values: regs });
+          await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: regs });
           slaveReadAndFill();
         } catch (e) { footer(String(e), true); }
       };
@@ -2471,7 +2743,7 @@ function fillSlaveGrid(body, g, start, qty, isBits, regs) {
   const nRows = Math.max(1, Math.ceil(qty / step));
   for (let i = 0; i < nRows; i++) {
     const tr = body.children[i];
-    if (!tr) { SLV.gridSig = null; return; }
+    if (!tr) { return; }
     const slice = regs.slice(i * step, (i + 1) * step);
     if (isBits) {
       if (tr._input !== document.activeElement) tr._input.checked = (Number(slice[0]) || 0) !== 0;
@@ -3122,3 +3394,227 @@ async function demoProject() {
 }
 
 boot();
+
+
+/* ==================== Тренд по архиву (модалка) ==================== */
+// Клик по спарклайну или двойной клик по строке — история значения из
+// on-disk архива движка: авто-прореживание до 600 точек, 3 диапазона,
+// CSV-экспорт. Без Tauri/архива — подсказка вместо графика.
+
+const trendSt = { poll: null, row: null, range: "1h", timer: null };
+
+function trendRangeMs(key) {
+  const r = (window.Trend ? window.Trend.TREND_RANGES : []).find((x) => x.key === key);
+  return r ? r.ms : 3600000;
+}
+
+async function trendLoad() {
+  const { poll, row, range } = trendSt;
+  const now = Date.now();
+  try {
+    trendSt.samples = await invoke("archive_trend", {
+      pollId: poll.id, addr: row.addr,
+      fromMs: now - trendRangeMs(range), toMs: now, maxPoints: 600,
+    });
+  } catch (e) { trendSt.samples = []; trendFootNote(String(e)); }
+  renderTrend();
+}
+
+function trendFootNote(msg) {
+  const foot = document.getElementById("trendFoot");
+  if (foot) foot.textContent = msg;
+}
+
+function renderTrend() {
+  const T = window.Trend;
+  const svg = document.getElementById("trendSvg");
+  const title = document.getElementById("trendTitle");
+  const foot = document.getElementById("trendFoot");
+  if (!T || !svg) return;
+  const { poll, row, samples } = trendSt;
+  title.textContent = `${(row && row.name) || ""} — ${poll.addrLabel || ""}${row ? row.disp_addr : ""}`;
+  const W = svg.clientWidth || 860, H = svg.clientHeight || 240;
+  const range = T.valueRange(samples);
+  const pts = T.toPoints(samples, W, H, range);
+  if (!pts.length) {
+    svg.innerHTML = `<text x="20" y="${H / 2}" class="axis">${t("trend_no_data")}</text>`;
+    foot.textContent = t("trend_hint_archive");
+    return;
+  }
+  const line = T.pathOf(pts);
+  const area = line + ` L${pts[pts.length - 1][0]} ${H} L${pts[0][0]} ${H} Z`;
+  // Оси: 4 подписи времени и min/max значения.
+  const n = samples.length;
+  const t0 = samples[0].ts_ms, t1 = samples[n - 1].ts_ms;
+  const axisX = [0, 1 / 3, 2 / 3, 1].map((f) => {
+    const x = (f * W).toFixed(0);
+    const lab = T.timeLabel(t0 + f * (t1 - t0));
+    const anchor = f === 0 ? "start" : f === 1 ? "end" : "middle";
+    return `<text x="${x}" y="${H - 4}" class="axis" text-anchor="${anchor}">${lab}</text>`;
+  }).join("");
+  const axisY = [
+    `<text x="6" y="12" class="axis">${T.fmtValue(range.max)}</text>`,
+    `<text x="6" y="${H - 16}" class="axis">${T.fmtValue(range.min)}</text>`,
+  ].join("");
+  const gridY = [H * 0.25, H * 0.5, H * 0.75].map((y) =>
+    `<line x1="0" y1="${y.toFixed(0)}" x2="${W}" y2="${y.toFixed(0)}" class="grid"/>`).join("");
+  svg.innerHTML = `${gridY}<path d="${area}" class="area"/><path d="${line}" class="line"/>${axisX}${axisY}`;
+  const st = T.stats(samples);
+  if (st) {
+    foot.innerHTML = `<span>${t("trend_n")} <b>${st.count}</b></span><span>min <b>${T.fmtValue(st.min)}</b></span>` +
+      `<span>max <b>${T.fmtValue(st.max)}</b></span><span>avg <b>${T.fmtValue(st.avg)}</b></span>` +
+      `<span>${t("trend_last")} <b>${T.fmtValue(st.last)}</b></span>`;
+  }
+}
+
+function trendRangesUi() {
+  const box = document.getElementById("trendRanges");
+  if (!box || !window.Trend) return;
+  box.innerHTML = "";
+  for (const r of window.Trend.TREND_RANGES) {
+    const b = document.createElement("button");
+    b.className = "mini" + (r.key === trendSt.range ? " active" : "");
+    b.textContent = r.ru;
+    b.onclick = () => { trendSt.range = r.key; trendRangesUi(); trendLoad(); };
+    box.appendChild(b);
+  }
+}
+
+async function trendExportCsv() {
+  const { poll, range } = trendSt;
+  if (!hasTauri) { footer(t("csv_only_tauri"), true); return; }
+  try {
+    const path = await invoke("plugin:dialog|save", {
+      options: {
+        title: t("trend_csv_dialog"),
+        defaultPath: `trend-${poll.id}-${(trendSt.row.addr || 0)}.csv`,
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      },
+    });
+    if (!path) { footer(t("csv_cancelled")); return; }
+    const now = Date.now();
+    const n = await invoke("archive_export", {
+      path, pollId: poll.id, fromMs: now - trendRangeMs(range), toMs: now,
+    });
+    footer(t("trend_csv_saved").replace("$N", String(n)));
+  } catch (e) { footer(String(e), true); }
+}
+
+function trendClose() {
+  if (trendSt.timer) { clearInterval(trendSt.timer); trendSt.timer = null; }
+  const m = document.getElementById("trendModal");
+  if (m) m.hidden = true;
+}
+
+function openTrend(poll, row) {
+  trendSt.poll = poll; trendSt.row = row; trendSt.samples = [];
+  const m = document.getElementById("trendModal");
+  if (!m) return;
+  m.hidden = false;
+  trendRangesUi();
+  renderTrend();
+  if (hasTauri) {
+    trendLoad();
+    if (trendSt.timer) clearInterval(trendSt.timer);
+    trendSt.timer = setInterval(trendLoad, 2000);
+  } else {
+    trendFootNote(t("trend_hint_archive"));
+  }
+}
+
+
+
+/* ---- Подпись и цвет строки прямо в таблице (v1.10, отзыв) ---------------- */
+// Двойной клик по имени — переименовать; ПКМ по имени — меню «имя + цвет».
+// Данные живут в cfg.polls[].labels (имя, попадает и в .mbp) и
+// cfg.polls[].rowStyles (цвет; правило из дерева сильнее статики).
+
+const ROW_PALETTE = ["#334155", "#1d4ed8", "#047857", "#b45309", "#b91c1c",
+  "#7c3aed", "#0891b2", "#4d7c0f", "#be185d", "#f59e0b"];
+
+function rowRename(poll, row) {
+  const cfgP = findCfgPoll(poll.id) || poll;
+  const addr = String(row.addr);
+  openValueModal(`${t("rm_rename")} ${cfgP.name} @${row.disp_addr || addr}`,
+    (cfgP.labels && cfgP.labels[addr]) || "", (val) => {
+      if (!cfgP.labels) cfgP.labels = {};
+      if (val) cfgP.labels[addr] = val; else delete cfgP.labels[addr];
+      apply();
+      footer(val ? t("rm_renamed") : t("rm_name_reset"));
+    });
+}
+
+function rowMenuShow(ev, poll, row) {
+  const old = document.getElementById("rowMenu");
+  if (old) old.remove();
+  const cfgP = findCfgPoll(poll.id) || poll;
+  const addr = String(row.addr);
+  const cur = (cfgP.rowStyles || {})[addr] || {};
+  const menu = document.createElement("div");
+  menu.id = "rowMenu";
+  menu.className = "rowmenu";
+  menu.innerHTML = `
+    <div class="rm-t">${esc(cfgP.name)} · ${esc(row.disp_addr || addr)}</div>
+    <label class="rm-l">${esc(t("rm_name"))}
+      <input id="rmName" type="text" value="${esc((cfgP.labels && cfgP.labels[addr]) || "")}"
+        placeholder="${esc(t("rm_name_ph"))}" /></label>
+    <div class="rm-l">${esc(t("rm_bg"))}</div>
+    <div class="rm-swatch">${ROW_PALETTE.map((c) =>
+      `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join("")}
+      <input id="rmBg" type="color" value="${cur.bg || "#334155"}" title="${esc(t("rm_bg_custom"))}" />
+      <button class="swatch swatch-none" data-c="" title="${esc(t("rm_clear"))}">✕</button>
+    </div>
+    <div class="rm-actions">
+      <button id="rmSave" class="mini primary">${esc(t("rm_save"))}</button>
+      <button id="rmClose" class="mini">${esc(t("rm_cancel"))}</button>
+    </div>`;
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.min(ev.clientX, window.innerWidth - rect.width - 8) + "px";
+  menu.style.top = Math.min(ev.clientY, window.innerHeight - rect.height - 8) + "px";
+  let bg = cur.bg || null;
+  const swatches = menu.querySelectorAll(".swatch");
+  const paintSel = () => swatches.forEach((s) => s.classList.toggle("sel", s.dataset.c === (bg || "")));
+  paintSel();
+  swatches.forEach((s) => s.onclick = () => {
+    bg = s.dataset.c || null;
+    if (!bg && s.classList.contains("swatch-none")) bg = null;
+    paintSel();
+    if (!bg) return;
+    const colorInput = menu.querySelector("#rmBg");
+    colorInput.value = bg;
+  });
+  menu.querySelector("#rmBg").oninput = (e2) => { bg = e2.target.value; paintSel(); };
+  const close = () => { menu.remove(); document.removeEventListener("click", onOut, true); };
+  const onOut = (e2) => { if (!menu.contains(e2.target)) close(); };
+  setTimeout(() => document.addEventListener("click", onOut, true), 0);
+  menu.querySelector("#rmClose").onclick = close;
+  menu.querySelector("#rmSave").onclick = () => {
+    const name = menu.querySelector("#rmName").value.trim();
+    if (!cfgP.labels) cfgP.labels = {};
+    if (name) cfgP.labels[addr] = name; else delete cfgP.labels[addr];
+    if (!cfgP.rowStyles) cfgP.rowStyles = {};
+    if (bg) {
+      cfgP.rowStyles[addr] = { bg, fg: SlaveUtils.autoFg(bg) };
+    } else delete cfgP.rowStyles[addr];
+    if (!Object.keys(cfgP.rowStyles).length) delete cfgP.rowStyles;
+    close();
+    apply();
+    footer(name || bg ? t("rm_saved") : t("rm_cleared"));
+  };
+  menu.addEventListener("keydown", (e2) => { if (e2.key === "Escape") close(); });
+  menu.querySelector("#rmName").focus();
+}
+
+function initTrendUi() {
+  const close = document.getElementById("trendClose");
+  const csv = document.getElementById("trendCsv");
+  const modal = document.getElementById("trendModal");
+  if (close) close.onclick = trendClose;
+  if (csv) csv.onclick = trendExportCsv;
+  if (modal) modal.onclick = (ev) => { if (ev.target === modal) trendClose(); };
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && modal && !modal.hidden) trendClose(); });
+  window.addEventListener("resize", () => { if (modal && !modal.hidden) renderTrend(); });
+}
+
+initTrendUi();
