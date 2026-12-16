@@ -342,6 +342,7 @@
           <div class="tab" data-view="slave" data-i="tab_slave">Slave-симулятор</div>
           <div class="tab" data-view="monitor" data-i="tab_monitor">Сырой монитор</div>
           <button id="scanOpen" class="mini scan-open" data-i="scan_btn">Сканер…</button>
+          <button id="btnKeys" class="mini keys-open" data-it="kb_btn" title="Горячие клавиши (F1)">?</button>
         </div>
 
         <div id="viewTables" class="view">
@@ -655,6 +656,28 @@
         <div class="modal-actions">
           <button id="scanRun" class="primary" data-i="scan_run">Сканировать</button>
           <button id="scanClose" data-i="b_cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Справка по горячим клавишам (v1.14): F1, ?, кнопка «?» в баре вкладок -->
+    <div id="helpModal" class="modal" hidden>
+      <div class="modal-box help-box">
+        <div class="modal-title" data-i="kb_title">Горячие клавиши</div>
+        <ul class="kb-list">
+          <li><kbd>Ctrl</kbd>+<kbd>1…4</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор</span></li>
+          <li><kbd>F5</kbd><span data-i="kb_h_engine">старт / стоп опроса</span></li>
+          <li><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd><span data-i="kb_h_save">сохранить / открыть проект</span></li>
+          <li><kbd>↑</kbd><kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_nav">выбор строки в таблице; ← → — соседняя таблица</span></li>
+          <li><kbd>Enter</kbd><span data-i="kb_h_enter">записать значение в выбранную строку</span></li>
+          <li><kbd>Ctrl</kbd>+<kbd>K</kbd><span data-i="kb_h_ack">квитировать все аварии</span></li>
+          <li><kbd>Enter</kbd> / <kbd>Space</kbd><span data-i="kb_h_alarm">на карточке аварии: Enter — к строке, Space — квитировать</span></li>
+          <li><kbd>Esc</kbd><span data-i="kb_h_esc">закрыть окно или меню</span></li>
+          <li><kbd>F1</kbd> / <kbd>?</kbd><span data-i="kb_h_help">эта справка</span></li>
+          <li><kbd>Tab</kbd><span data-i="kb_h_tab">переход по полям и кнопкам</span></li>
+        </ul>
+        <div class="modal-actions">
+          <button id="helpClose" class="primary" data-i="kb_close">Закрыть</button>
         </div>
       </div>
     </div>

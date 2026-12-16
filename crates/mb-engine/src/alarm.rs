@@ -60,6 +60,35 @@ impl AlarmSpec {
         ("ok".into(), String::new())
     }
 
+    /// Все сработавшие сейчас пороги строки (а не только самый важный):
+    /// при значении выше hihi активны и hihi, и hi. Гистерезис учитывается
+    /// по подтверждённому уровню (`confirmed`), как в `check_hysteretic`.
+    pub fn active_levels(&self, v: f64, confirmed: &str, hysteresis: f64) -> Vec<crate::model::AlarmHit> {
+        let h = hysteresis.max(0.0);
+        let mut out: Vec<crate::model::AlarmHit> = Vec::new();
+        if let Some(t) = self.hihi {
+            if v >= t || (confirmed == "hihi" && v > t - h) {
+                out.push(crate::model::AlarmHit { level: "hihi".into(), msg: self.message_for("hihi") });
+            }
+        }
+        if let Some(t) = self.hi {
+            if v >= t || matches!(confirmed, "hi" | "hihi") && v > t - h {
+                out.push(crate::model::AlarmHit { level: "hi".into(), msg: self.message_for("hi") });
+            }
+        }
+        if let Some(t) = self.lolo {
+            if v <= t || (confirmed == "lolo" && v < t + h) {
+                out.push(crate::model::AlarmHit { level: "lolo".into(), msg: self.message_for("lolo") });
+            }
+        }
+        if let Some(t) = self.lo {
+            if v <= t || matches!(confirmed, "lo" | "lolo") && v < t + h {
+                out.push(crate::model::AlarmHit { level: "lo".into(), msg: self.message_for("lo") });
+            }
+        }
+        out
+    }
+
     pub fn message_for(&self, level: &str) -> String {
         let (m, d) = match level {
             "hi" => (&self.msg_hi, "HIGH"),
@@ -202,5 +231,32 @@ mod tests {
         let s = spec(100.0, Some(120.0));
         let (raw, _) = s.check_hysteretic(130.0, g.level(), 0.0);
         assert_eq!(g.step(&raw, 0, 5000), "hihi", "hihi нельзя задерживать");
+    }
+
+    #[test]
+    fn active_levels_reports_all_violated_thresholds() {
+        use crate::model::AlarmSpec;
+        let spec = AlarmSpec {
+            hi: Some(80.0), hihi: Some(90.0), lo: Some(20.0), lolo: Some(10.0),
+            hysteresis: 2.0, ..Default::default()
+        };
+        // выше hihi → активны и hihi, и hi
+        let hits = spec.active_levels(95.0, "hihi", spec.hysteresis);
+        let ls: Vec<&str> = hits.iter().map(|h| h.level.as_str()).collect();
+        assert_eq!(ls, vec!["hihi", "hi"]);
+        // гистерезис hihi: подтверждён hihi, значение 89 (90-2 < 89 < 90) — hihi ещё держится
+        let hits = spec.active_levels(89.0, "hihi", spec.hysteresis);
+        let ls: Vec<&str> = hits.iter().map(|h| h.level.as_str()).collect();
+        assert_eq!(ls, vec!["hihi", "hi"]);
+        // в зоне hi → только hi
+        let hits = spec.active_levels(85.0, "hi", spec.hysteresis);
+        let ls: Vec<&str> = hits.iter().map(|h| h.level.as_str()).collect();
+        assert_eq!(ls, vec!["hi"]);
+        // норма → пусто
+        assert!(spec.active_levels(50.0, "ok", spec.hysteresis).is_empty());
+        // ниже lolo → lolo и lo
+        let hits = spec.active_levels(5.0, "lolo", spec.hysteresis);
+        let ls: Vec<&str> = hits.iter().map(|h| h.level.as_str()).collect();
+        assert_eq!(ls, vec!["lolo", "lo"]);
     }
 }
