@@ -359,3 +359,6 @@ Issues and PRs welcome. The engine is test-first: `crates/mb-engine`, `crates/mb
 Pull requests are reviewed against one rule: the description must say **what problem** it solves and
 **how it was verified** — a CI link or a pasted command output.
 
+## 💬 Feedback wanted
+
+The Modbus commissioning core is tested; the OPC UA and MQTT bridges are experimental. Field feedback is especially welcome: which OPC UA clients you use, which security profiles you need, MQTT topic/QoS/Sparkplug expectations, register maps that break tools. Open an issue or write to lain90269@gmail.com.
