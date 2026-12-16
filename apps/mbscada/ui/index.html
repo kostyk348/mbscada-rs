@@ -340,6 +340,8 @@
           <div class="tab active" data-view="tables" data-i="tab_tables">Таблицы</div>
           <div class="tab" data-view="schema" data-i="tab_schema">Схема (SCADA)</div>
           <div class="tab" data-view="slave" data-i="tab_slave">Slave-симулятор</div>
+          <div class="tab" data-view="monitor" data-i="tab_monitor">Сырой монитор</div>
+          <button id="scanOpen" class="mini scan-open" data-i="scan_btn">Сканер…</button>
         </div>
 
         <div id="viewTables" class="view">
@@ -357,6 +359,7 @@
               <option value="trend" data-i="w_trend">Тренд</option>
               <option value="state" data-i="w_state">Состояние (правила)</option>
               <option value="slider" data-i="w_slider">Слайдер (запись)</option>
+              <option value="input" data-i="w_input">Поле ввода</option>
               <option value="text" data-i="w_text">Текст</option>
             </select>
             <select id="wReg" class="wide"></select>
@@ -374,7 +377,6 @@
           </div>
           <div class="slave-bar">
             <label><span data-i="sl_port">Порт</span> <input id="slPort" type="number" min="1" max="65535" value="10502" /></label>
-            <label title="Несколько устройств на одном сервере: 1,2,3 (до 64). На COM-линии — один ID."><span data-i="sl_units">Slave ID</span> <input id="slUnits" type="text" inputmode="numeric" value="1" placeholder="1,2,3" /></label>
             <label title="Диапазон адресов каждой области: 0..N-1. Адрес за границей → exception 02."><span data-i="sl_area_size">Размер областей</span> <input id="slAreaSize" type="number" min="1" max="65536" value="65536" /></label>
             <label data-it="sl_frames_title" title="TCP — Modbus TCP (MBAP); RTU over TCP — RTU-кадры поверх TCP; Serial RTU — физическая линия COM/RS-485"><span data-i="sl_frames">Транспорт</span>
               <select id="slRtu">
@@ -412,6 +414,27 @@
             </label>
             <span class="hint" data-i="sl_ser_note"></span>
             <span id="slSerWarn" class="warn" hidden data-i="sl_ser_noports"></span>
+          </div>
+          <!-- Устройства на шине (отзыв v1.13): как таблицы опросов мастера —
+               у каждого свой Slave ID, диапазон и error simulator. -->
+          <div class="slave-units">
+            <div class="sl-ut-head">
+              <span class="sl-ut-title" data-i="sl_units_title">Устройства на шине</span>
+              <button id="slUnitAdd" class="mini" data-i="sl_unit_add">+ Устройство</button>
+              <span class="hint" data-i="sl_err_title">error simulator: задержка ответа / молчание / принудительный exception</span>
+            </div>
+            <table class="sl-ut" id="slUnitTbl">
+              <thead>
+                <tr>
+                  <th data-i="sl_col_id">ID</th>
+                  <th data-i="sl_col_size">Диапазон (0..N−1)</th>
+                  <th data-i="sl_col_delay">Задержка, мс</th>
+                  <th data-i="sl_col_mode">Ошибки</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="slUnitRows"></tbody>
+            </table>
           </div>
           <div class="slave-bar">
             <label title="Какое устройство правим/смотрим в таблице"><span data-i="sl_edit_unit">Устройство</span> <select id="slEditUnit"></select></label>
@@ -463,6 +486,25 @@
             </h3>
             <div id="slLog" class="log sllog" data-i="sl_mon_hint"></div>
           </div>
+        </div>
+        <!-- Сырой монитор: всё, что летает по портам (мастер + slave-симулятор),
+             с фильтрами и кнопкой «поверх всего» (отзыв v1.13). -->
+        <div id="viewMonitor" class="view" hidden>
+          <div class="schema-toolbar mon-bar">
+            <label title="поверх всех вкладок"><input id="monPin" type="checkbox" /> <span data-i="mon_pin">поверх всего</span></label>
+            <label><span data-i="lf_func">Функция</span> <select id="monFunc"><option value="" data-i="lf_all">все</option></select></label>
+            <label><span data-i="lf_unit">Устройство</span> <select id="monUnit"><option value="" data-i="lf_all">все</option></select></label>
+            <label><span data-i="mon_addr">Регистр</span> <input id="monAddr" type="number" min="0" max="65535" placeholder="—" /></label>
+            <label><span data-i="mon_src">Источник</span>
+              <select id="monSrc">
+                <option value="" data-i="mon_all">все</option>
+                <option value="master" data-i="mon_master">мастер</option>
+                <option value="slave" data-i="mon_slave">slave</option>
+              </select></label>
+            <button id="monClear" class="mini" data-i="mon_clear">очистить</button>
+            <span class="hint" data-i="mon_hint">всё, что летает по портам: кадры мастера и slave-симулятора</span>
+          </div>
+          <div id="monLog" class="log monlog"></div>
         </div>
       </section>
 
@@ -582,7 +624,36 @@
       <div class="trend-foot" id="trendFoot"></div>
     </div>
   </div>
-<script src="i18n.js"></script>
+<!-- Сканер устройств на шине (отзыв v1.13, рис. 9): опрос диапазона Slave ID
+       и показ тех, кто ответил, с временем отклика и кнопкой «+ опрос». -->
+    <div id="scanModal" class="modal" hidden>
+      <div class="modal-box scan-box">
+        <div class="modal-title" data-i="scan_title">Сканер устройств на шине</div>
+        <div class="form scan-form">
+          <label><span data-i="scan_conn">Соединение</span> <select id="scanConn" class="wide"></select></label>
+          <label><span data-i="scan_from">Slave ID с</span> <input id="scanFrom" type="number" min="1" max="247" value="1" /></label>
+          <label><span data-i="scan_to">по</span> <input id="scanTo" type="number" min="1" max="247" value="32" /></label>
+          <label><span data-i="scan_func">Функция</span>
+            <select id="scanFunc">
+              <option value="3">03 Holding</option>
+              <option value="4">04 Input</option>
+              <option value="1">01 Coils</option>
+              <option value="2">02 Discrete</option>
+            </select></label>
+          <label><span data-i="scan_start">Регистр</span> <input id="scanStart" type="number" min="0" max="65535" value="0" /></label>
+          <label><span data-i="scan_qty">Кол-во</span> <input id="scanQty" type="number" min="1" max="125" value="1" /></label>
+          <label><span data-i="scan_timeout">Таймаут, мс</span> <input id="scanTimeout" type="number" min="20" max="5000" value="150" /></label>
+        </div>
+        <div class="scan-status sub" id="scanStatus" data-i="scan_need_conn">добавьте соединение (COM или TCP) в панели «Соединения»</div>
+        <div id="scanList" class="scan-list"></div>
+        <div class="modal-actions">
+          <button id="scanRun" class="primary" data-i="scan_run">Сканировать</button>
+          <button id="scanClose" data-i="b_cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="i18n.js"></script>
     <script src="bits.js"></script>
     <script src="slave-utils.js"></script>
     <script src="trend.js"></script>

@@ -567,3 +567,42 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
 .rswatch { display: inline-block; width: 13px; height: 13px; border-radius: var(--r-sm);
   border: 1px solid var(--line-strong); flex: none; }
 
+
+
+/* ================== v1.13: сырой монитор, сканер, устройства, поле ввода === */
+.mon-bar { flex-wrap: wrap; row-gap: 4px; }
+.monlog { min-height: 200px; max-height: calc(100vh - 240px); overflow: auto; font-size: 12px; }
+.monlog .msrc { color: var(--accent); }
+/* «поверх всего»: вкладка остаётся плавающей поверх других вкладок */
+#viewMonitor.pinned { position: fixed; z-index: 55; left: 24px; top: 64px;
+  width: min(980px, calc(100vw - 48px)); height: min(70vh, 640px);
+  display: flex; flex-direction: column; background: var(--layer);
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg); padding: 8px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); }
+#viewMonitor.pinned .monlog { flex: 1; min-height: 0; max-height: none; }
+/* второй режим плавающей таблицы — поверх содержимого своей вкладки */
+#viewTables { position: relative; }
+.card.floated-tab { position: absolute; z-index: 25; }
+.scan-open { margin-left: auto; }
+.scan-box { min-width: 420px; max-width: 560px; }
+.scan-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.scan-form label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.scan-form label .wide { flex: 1; min-width: 0; }
+.scan-status { margin: 8px 0 4px; font-size: 12px; }
+.scan-list { max-height: 40vh; overflow: auto; }
+.scan-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px;
+  font-size: 12px; border-bottom: 1px solid var(--row-line); }
+.scan-row .grow { flex: 1; }
+.scan-id { font-family: var(--mono); font-weight: 600; color: var(--accent); }
+/* slave: таблица устройств на шине (отзыв v1.13) */
+.slave-units { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: var(--r-md); background: var(--panel); }
+.sl-ut-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+.sl-ut-title { font-weight: 600; font-size: 12px; }
+.sl-ut { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sl-ut th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 4px; }
+.sl-ut td { padding: 2px 4px; }
+.sl-ut input, .sl-ut select { width: 100%; max-width: 150px; padding: 2px 6px; }
+.sl-ut input.u-id { max-width: 70px; }
+/* схема: поле ручного ввода значения */
+.winputbox .winput { width: 96px; text-align: center; font-weight: 600; }
