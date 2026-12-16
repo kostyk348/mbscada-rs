@@ -583,17 +583,31 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
 /* второй режим плавающей таблицы — поверх содержимого своей вкладки */
 #viewTables { position: relative; }
 .card.floated-tab { position: absolute; z-index: 25; }
-.scan-open { margin-left: auto; }
-.scan-box { min-width: 420px; max-width: 560px; }
-.scan-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
-.scan-form label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.scan-form label .wide { flex: 1; min-width: 0; }
-.scan-status { margin: 8px 0 4px; font-size: 12px; }
-.scan-list { max-height: 40vh; overflow: auto; }
-.scan-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px;
+/* кнопка «Сканер…» в баре вкладок: по высоте как вкладка, справа */
+.scan-open { margin: 0 0 3px auto; align-self: center; padding: 4px 10px; font-size: 12px; }
+.scan-box { width: 460px; max-width: calc(100vw - 32px); }
+.scan-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.scan-form label { display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  font-size: 11px; color: var(--muted); min-width: 0; }
+.scan-form label > span { letter-spacing: 0.02em; }
+.scan-form label.scan-wide { grid-column: 1 / -1; }
+.scan-form input, .scan-form select { width: 100%; min-width: 0; padding: 5px 8px;
+  background: var(--field-bg); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); font: inherit; }
+.scan-form input:focus, .scan-form select:focus { outline: none; border-color: var(--accent); }
+.scan-status { margin: 2px 0 0; font-size: 12px; color: var(--muted); min-height: 16px; }
+.scan-status.bad { color: var(--crit); }
+.scan-list { max-height: 280px; overflow: auto; display: flex; flex-direction: column; }
+.scan-list:empty { display: none; }
+.scan-row { display: flex; align-items: center; gap: 10px; padding: 5px 6px;
   font-size: 12px; border-bottom: 1px solid var(--row-line); }
+.scan-row:last-child { border-bottom: none; }
 .scan-row .grow { flex: 1; }
-.scan-id { font-family: var(--mono); font-weight: 600; color: var(--accent); }
+.scan-row .scan-ms { min-width: 70px; text-align: right; color: var(--muted);
+  font-family: var(--mono); font-size: 11px; }
+.scan-row .scan-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+  background: var(--accent-dim); color: var(--accent); }
+.scan-id { font-family: var(--mono); font-weight: 600; color: var(--text); min-width: 74px; }
 /* slave: таблица устройств на шине (отзыв v1.13) */
 .slave-units { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line);
   border-radius: var(--r-md); background: var(--panel); }

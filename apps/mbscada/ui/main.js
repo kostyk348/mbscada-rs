@@ -3882,8 +3882,9 @@ async function scanRunNow() {
         const row = document.createElement("div");
         row.className = "scan-row";
         row.innerHTML = `<span class="scan-id">Slave ${h.unit}</span>` +
-          `<span class="sub">${h.exc ? "exception · " : ""}${Number(h.ms).toFixed(1)} мс</span>` +
-          `<span class="grow"></span>`;
+          (h.exc ? `<span class="scan-tag">exception</span>` : "") +
+          `<span class="grow"></span>` +
+          `<span class="scan-ms">${Number(h.ms).toFixed(1)} мс</span>`;
         const b = document.createElement("button");
         b.className = "mini";
         b.textContent = t("scan_add_poll");
@@ -4058,6 +4059,9 @@ function bindMonitor() {
   if (ad) ad.oninput = apply;
   const clr = $("monClear");
   if (clr) clr.onclick = () => {
+    // Чистим и накопительную историю в бэкенде, иначе записи вернутся
+    // следующим тиком (отзыв v1.13.1).
+    if (hasTauri) invoke("mon_clear").catch(() => {});
     if ($("monLog")) $("monLog").innerHTML = "";
     MON.n = 0;
     MON.top = "";
