@@ -121,6 +121,9 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - **Several devices on one server (v1.9)**: the simulator takes a list of slave IDs (`1,2,3`, up to 64), each with its own independent data map and area sizes — as in the paid «Modbus Slave»; an unknown ID stays silent like a real bus, and reads outside a configured range answer exception 02.
 - **Raw monitor filters (v1.9)**: the exchange log records every request too (`FC3 addr 0 qty 4 → unit 1`) and can be narrowed by function code and slave ID, with the filter lists built from what is actually in the log.
 - **UI overhaul under the hood**: tables, mimic and the journal now update in place instead of rebuilding the DOM every 300 ms — no more lag and no more double-clicks torn apart by a re-render.
+- **Devices on the bus table + error simulator (v1.13)**: each slave device is a row — own ID, own address range `0..N−1`, response delay (ms) and error mode (normal / silent / exception 02); several devices can share one RS-485 line. Errors are injected per device: the master sees a late answer, silence or an exception — exactly what a commissioning engineer needs to check timeouts and retries.
+- **Raw monitor tab (v1.13)**: master and slave-simulator traffic in one feed with filters by function, unit, start register and source; line garbage is shown as hex; "always on top" keeps the tab floating over the others.
+- **Bus scanner (v1.13)**: probe a Slave ID range on any connection (COM / TCP / RTU-over-TCP) with a single read; responders come back with response time and a "+ poll" button.
 
 ### 🗺 SCADA mode (mimic diagrams)
 
@@ -129,6 +132,9 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 | <img src="docs/img/scada-en.png" width="100%"> | Editor with lamps, gauges, bars, live values and **toggle-write buttons** bound to registers — every widget configurable by double-click… plus the **alarm panel** and **traffic log** on the right |
 
 Modbus Poll has no SCADA mode. That is the point of mbSCADA.
+
+- **Bits on the mimic (v1.13)**: a lamp or state widget can follow a selected register bit ("Bit (0–15)"), and a button writes exactly that bit (mask XOR) instead of the whole register.
+- **Manual input widget (v1.13)**: type a value, press Enter — it is written to the register; the placeholder shows the live value. Widget settings open on right-click too.
 
 ### 🧮 Computed tags, journal, archive & diagnostics (v1.1)
 
