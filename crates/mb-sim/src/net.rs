@@ -206,10 +206,23 @@ fn serve_conn(
 fn handle_frame(sim: &mut Sim, frame: &[u8], rtu_mode: bool) -> Option<Vec<u8>> {
     if rtu_mode {
         let (unit, pdu) = rtu::parse(frame).ok()?;
-        let resp = sim.handle_pdu(&pdu);
+        // Error simulator (отзыв v1.13): молчание и принудительный exception.
+        let resp = sim.reply_pdu(&pdu)?;
         Some(rtu::encode(unit, &resp))
     } else {
         let parsed = mbap::parse(frame).ok()?;
+        if sim.silent {
+            return None;
+        }
+        if let Some(code) = sim.force_exc {
+            let func = parsed.pdu.first().copied().unwrap_or(0);
+            let ex = mbap::MbapFrame {
+                transaction: parsed.transaction,
+                unit: parsed.unit,
+                pdu: vec![func | 0x80, code],
+            };
+            return Some(ex.encode());
+        }
         let out = sim.handle_mbap(&parsed).ok()?;
         Some(out.encode())
     }
@@ -374,6 +387,50 @@ pub fn serve_serial_shared(
 }
 
 /// Physical serial line with exchange monitoring (`Some(log)`).
+/// Что обслуживает serial-линию: одиночный `Sim` или `SimBank` с несколькими
+/// slave ID (отзыв v1.13: 6 устройств на одной шине RS-485).
+pub trait LineBackend: Send {
+    /// RTU-кадр → (ответ или `None` — молчать, задержка ответа в мс).
+    fn reply_rtu(&mut self, frame: &[u8]) -> (Option<Vec<u8>>, u16);
+}
+
+impl LineBackend for Sim {
+    fn reply_rtu(&mut self, frame: &[u8]) -> (Option<Vec<u8>>, u16) {
+        let delay = self.delay_ms;
+        let out = rtu::parse(frame)
+            .ok()
+            .and_then(|(unit, pdu)| self.reply_pdu(&pdu).map(|r| rtu::encode(unit, &r)));
+        (out, delay)
+    }
+}
+
+impl LineBackend for crate::SimBank {
+    fn reply_rtu(&mut self, frame: &[u8]) -> (Option<Vec<u8>>, u16) {
+        let Ok((unit, pdu)) = rtu::parse(frame) else {
+            return (None, 0);
+        };
+        let delay = self.delay_of(unit);
+        (self.handle_pdu(unit, &pdu).map(|r| rtu::encode(unit, &r)), delay)
+    }
+}
+
+/// Serial-линия с несколькими slave-устройствами (SimBank) — отзыв v1.13.
+pub fn serve_serial_bank_monitored(
+    bank: Arc<Mutex<crate::SimBank>>,
+    p: &SerialParams,
+    log: Option<SimLog>,
+) -> std::io::Result<SerialServer> {
+    let port = open_serial(p)?; // fail fast: busy / missing port
+    let stop = Arc::new(AtomicBool::new(false));
+    let desc = format!(
+        "{} @ {} {}{}{}",
+        p.port, p.baud, p.data_bits, p.parity, p.stop_bits
+    );
+    let stop2 = Arc::clone(&stop);
+    thread::spawn(move || serial_loop(port, bank, stop2, log));
+    Ok(SerialServer { stop, desc })
+}
+
 pub fn serve_serial_shared_monitored(
     sim: Arc<Mutex<Sim>>,
     p: &SerialParams,
@@ -390,9 +447,9 @@ pub fn serve_serial_shared_monitored(
     Ok(SerialServer { stop, desc })
 }
 
-fn serial_loop(
+fn serial_loop<T: LineBackend + 'static>(
     mut port: Box<dyn serialport::SerialPort>,
-    sim: Arc<Mutex<Sim>>,
+    target: Arc<Mutex<T>>,
     stop: Arc<AtomicBool>,
     log: Option<SimLog>,
 ) {
@@ -419,6 +476,22 @@ fn serial_loop(
         if !buf.is_empty() {
             match first_byte {
                 Some(t0) if t0.elapsed() > Duration::from_millis(300) => {
+                    // Сырой монитор (отзыв v1.13): «абсолютно всё, что летает в порт» —
+                    // мусор линии тоже виден (hex, до 24 байт).
+                    {
+                        let mut hex = String::new();
+                        for b in buf.iter().take(24) {
+                            hex.push_str(&format!("{b:02X} "));
+                        }
+                        log_push(
+                            &log,
+                            "RX",
+                            None,
+                            None,
+                            false,
+                            format!("мусор {} байт: {}", buf.len(), hex.trim_end()),
+                        );
+                    }
                     buf.clear();
                     first_byte = None;
                     continue;
@@ -430,15 +503,19 @@ fn serial_loop(
         // Drop an echo of our own response before parsing (see strip_own_echo).
         strip_own_echo(&mut buf, &last_tx);
         let mut replies: Vec<Vec<u8>> = Vec::new();
+        let mut delay_ms = 0u16;
         {
-            let mut s = match sim.lock() {
+            let mut s = match target.lock() {
                 Ok(g) => g,
                 Err(_) => break,
             };
-            process_serial_buf(&mut s, &mut buf, &mut replies, log.as_ref());
+            process_serial_buf(&mut *s, &mut buf, &mut replies, log.as_ref(), &mut delay_ms);
         }
         if buf.is_empty() {
             first_byte = None;
+        }
+        if !replies.is_empty() && delay_ms > 0 {
+            thread::sleep(Duration::from_millis(delay_ms as u64));
         }
         for out in replies {
             if port.write_all(&out).is_err() {
@@ -466,11 +543,12 @@ fn strip_own_echo(buf: &mut Vec<u8>, last_tx: &[u8]) {
 /// one byte in, so garbage before a valid frame never blocks it; the same
 /// applies to unknown function bytes. Incomplete input stays for the next read
 /// (and the 300 ms silence guard clears it if the master died mid-frame).
-fn process_serial_buf(
-    sim: &mut Sim,
+fn process_serial_buf<T: LineBackend>(
+    target: &mut T,
     buf: &mut Vec<u8>,
     replies: &mut Vec<Vec<u8>>,
     log: Option<&SimLog>,
+    delay_out: &mut u16,
 ) {
     loop {
         if buf.is_empty() {
@@ -491,7 +569,11 @@ fn process_serial_buf(
                         let (func, _ok, text) = pdu_desc(p);
                         log_push(&log.map(|l| Arc::clone(l)), "RX", func, Some(u), true, text);
                     }
-                    if let Some(out) = handle_frame(sim, &frame, true) {
+                    let (rep, d) = target.reply_rtu(&frame);
+                    if let Some(out) = rep {
+                        if d > *delay_out {
+                            *delay_out = d;
+                        }
                         let txp = rtu::parse(&out).ok().map(|(_, p)| p);
                         match txp {
                             Some(p) => {
@@ -501,6 +583,9 @@ fn process_serial_buf(
                             None => log_push(&log.map(|l| Arc::clone(l)), "TX", None, runit, false, "ответ не разобран".into()),
                         }
                         replies.push(out);
+                    } else if let Some(u) = runit {
+                        // Молчание по error simulator (silent) — видно в мониторе.
+                        log_push(&log.map(|l| Arc::clone(l)), "TX", None, Some(u), false, "молчание (error simulator)".into());
                     }
                 } else {
                     buf.drain(..1); // bad CRC — skip one byte and rescan
@@ -627,6 +712,62 @@ mod tests {
     }
 
     #[test]
+    fn bank_error_simulator_silent_exception_delay() {
+        use std::time::Instant;
+        let mut bank = crate::SimBank::new();
+        for u in 1..=3 {
+            bank.add_unit(u, crate::DataSizes::uniform(4));
+        }
+        assert!(bank.set_behavior(1, 150, false, None), "задержка для unit 1");
+        assert!(bank.set_behavior(2, 0, true, None), "unit 2 — молчать");
+        assert!(bank.set_behavior(3, 0, false, Some(4)), "принудительный exception для unit 3");
+        assert!(!bank.set_behavior(9, 0, true, None), "неизвестного unit настроить нельзя");
+        let server = serve_bank(bank, "127.0.0.1:0").expect("bind");
+        let pdu = Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+
+        // unit 1: ответ с задержкой ~150 мс
+        let mut s1 = TcpStream::connect(server.addr).expect("connect");
+        let _ = s1.set_read_timeout(Some(Duration::from_millis(800)));
+        let t0 = Instant::now();
+        s1.write_all(&mbap::MbapFrame { transaction: 1, unit: 1, pdu: pdu.clone() }.encode()).unwrap();
+        s1.flush().unwrap();
+        let mut head = vec![0u8; 6];
+        s1.read_exact(&mut head).unwrap();
+        let dt = t0.elapsed();
+        let total = mbap::frame_len(&head).unwrap();
+        let mut rest = vec![0u8; total - 6];
+        s1.read_exact(&mut rest).unwrap();
+        assert!(dt >= Duration::from_millis(120), "unit 1 должен отвечать с задержкой: {:?}", dt);
+        let mut full = head;
+        full.extend_from_slice(&rest);
+        assert_eq!(mbap::parse(&full).unwrap().unit, 1);
+
+        // unit 3: принудительный exception 04 вместо данных
+        s1.write_all(&mbap::MbapFrame { transaction: 2, unit: 3, pdu }.encode()).unwrap();
+        s1.flush().unwrap();
+        let mut head = vec![0u8; 6];
+        s1.read_exact(&mut head).unwrap();
+        let total = mbap::frame_len(&head).unwrap();
+        let mut rest = vec![0u8; total - 6];
+        s1.read_exact(&mut rest).unwrap();
+        let mut full = head;
+        full.extend_from_slice(&rest);
+        assert_eq!(mbap::parse(&full).unwrap().pdu, vec![0x83, 0x04], "exception 04 для unit 3");
+
+        // unit 2 (silent): отдельное соединение — ответа нет
+        let mut s2 = TcpStream::connect(server.addr).expect("connect");
+        let _ = s2.set_read_timeout(Some(Duration::from_millis(300)));
+        let pdu2 = Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+        s2.write_all(&mbap::MbapFrame { transaction: 3, unit: 2, pdu: pdu2 }.encode()).unwrap();
+        s2.flush().unwrap();
+        let mut buf = [0u8; 16];
+        let rr = s2.read(&mut buf);
+        let rn = match rr { Ok(n) => n, Err(_) => 0 };
+        assert!(rr.is_err(), "unit 2 должен молчать (error simulator): {:?} {:02X?}", rr, &buf[..rn]);
+        server.stop();
+    }
+
+    #[test]
     fn bank_serves_two_units_independently() {
         let mut bank = crate::SimBank::new();
         bank.add_unit(1, crate::DataSizes::uniform(16));
@@ -723,7 +864,7 @@ mod tests {
         let req = Request::ReadHoldingRegisters { addr: 0, qty: 2 }.encode();
         buf.extend(rtu::encode(1, &req));
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None, &mut 0u16);
         assert_eq!(replies.len(), 1, "garbage prefix skipped, frame served");
         let expect = mb_proto::pdu::decode_response(&rtu::parse(&replies[0]).unwrap().1).unwrap();
         assert_eq!(expect, Response::Registers(vec![0, 0]));
@@ -746,7 +887,7 @@ mod tests {
         let mut buf = frame;
         buf.extend_from_slice(&good);
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None, &mut 0u16);
         assert_eq!(replies.len(), 1, "bad-CRC frame dropped, good one served");
         assert_eq!(sim.holding[5], 88, "write after the dropped frame applied");
         assert!(
@@ -766,11 +907,11 @@ mod tests {
         let (head, _tail) = frame.split_at(frame.len() - 1);
         let mut buf = head.to_vec();
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None, &mut 0u16);
         assert!(replies.is_empty(), "incomplete frame not served");
         assert_eq!(buf.len(), head.len(), "bytes kept for the next read");
         buf.push(*frame.last().unwrap());
-        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None, &mut 0u16);
         assert_eq!(replies.len(), 1, "frame served once complete");
     }
 
@@ -788,7 +929,7 @@ mod tests {
         let mut buf = a;
         buf.extend_from_slice(&b);
         let mut replies = Vec::new();
-        process_serial_buf(&mut sim, &mut buf, &mut replies, None);
+        process_serial_buf(&mut sim, &mut buf, &mut replies, None, &mut 0u16);
         assert_eq!(replies.len(), 2, "both frames served from one read");
         assert_eq!((sim.holding[0], sim.holding[1]), (10, 20));
     }
@@ -1092,13 +1233,19 @@ fn serve_conn_bank(
             } else {
                 log_push(&log, "RX", None, None, false, "неразборный кадр".into());
             }
-            let out = {
+            let (out, delay_ms, known) = {
                 let mut g = match bank.lock() {
                     Ok(g) => g,
                     Err(_) => return Ok(()),
                 };
-                handle_bank_frame(&mut g, &frame, rtu_mode)
+                let d = unit.map(|u| g.delay_of(u)).unwrap_or(0);
+                let k = unit.map(|u| g.get(u).is_some()).unwrap_or(false);
+                (handle_bank_frame(&mut g, &frame, rtu_mode), d, k)
             };
+            if delay_ms > 0 {
+                // Error simulator: «ответ через N мс» (отзыв v1.13).
+                thread::sleep(Duration::from_millis(delay_ms as u64));
+            }
             if let Some(out) = out {
                 // TX: ответ (exception → ok=false, текст "exc NN").
                 let txp = match rtu_mode {
@@ -1117,8 +1264,10 @@ fn serve_conn_bank(
                 }
                 let _ = stream.flush();
             } else if let Some(u) = unit {
-                // Молчание: неизвестный unit — норма шины, но в мониторе видно.
-                log_push(&log, "TX", None, Some(u), false, format!("unit {u} молчит (нет в банке)"));
+                // Молчание: неизвестный unit — норма шины; настроенный silent —
+                // error simulator. В мониторе различимо (отзыв v1.13).
+                let why = if known { "молчит (error simulator)" } else { "молчит (нет в банке)" };
+                log_push(&log, "TX", None, Some(u), false, format!("unit {u} {why}"));
             }
         }
         if buf.len() > 65536 {

@@ -21,6 +21,13 @@ pub struct Sim {
     pub discrete: Vec<bool>,
     pub holding: Vec<u16>,
     pub input: Vec<u16>,
+    /// Error simulator (отзыв v1.13): задержка ответа, мс (250 мс — типичный сценарий
+    /// «ответ на первый запрос приходит во время второго»).
+    pub delay_ms: u16,
+    /// Молчать (не отвечать вообще) — имитация неисправной/отключённой шины.
+    pub silent: bool,
+    /// Принудительный exception-код вместо нормального ответа (1..=11).
+    pub force_exc: Option<u8>,
 }
 
 /// Настраиваемые размеры областей (как «Address range» в Modbus Slave):
@@ -113,11 +120,29 @@ impl SimBank {
         self.units.get_mut(&unit).map(|sim| sim.apply(req))
     }
 
-    /// Обработать PDU от конкретного unit'а; `None` — ответа нет (unit не сконфигурирован
-    /// или PDU не разобран).
+    /// Обработать PDU от конкретного unit'а; `None` — ответа нет (unit не сконфигурирован,
+    /// error simulator «молчать» или PDU не разобран).
     pub fn handle_pdu(&mut self, unit: u8, pdu: &[u8]) -> Option<Vec<u8>> {
         let sim = self.units.get_mut(&unit)?;
-        Some(sim.handle_pdu(pdu))
+        sim.reply_pdu(pdu)
+    }
+
+    /// Error simulator: задержка ответа устройства (мс).
+    pub fn delay_of(&self, unit: u8) -> u16 {
+        self.units.get(&unit).map(|s| s.delay_ms).unwrap_or(0)
+    }
+
+    /// Error simulator устройства: задержка / молчание / принудительный exception.
+    pub fn set_behavior(&mut self, unit: u8, delay_ms: u16, silent: bool, force_exc: Option<u8>) -> bool {
+        match self.units.get_mut(&unit) {
+            Some(sim) => {
+                sim.delay_ms = delay_ms;
+                sim.silent = silent;
+                sim.force_exc = force_exc;
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -130,6 +155,9 @@ impl Sim {
             discrete: vec![false; sizes.discrete.max(1)],
             holding: vec![0; sizes.holding.max(1)],
             input: vec![0; sizes.input.max(1)],
+            delay_ms: 0,
+            silent: false,
+            force_exc: None,
         }
     }
 
@@ -140,7 +168,30 @@ impl Sim {
             discrete: vec![false; DEFAULT_SIZE],
             holding: vec![0; DEFAULT_SIZE],
             input: vec![0; DEFAULT_SIZE],
+            delay_ms: 0,
+            silent: false,
+            force_exc: None,
         }
+    }
+
+    /// Настроить error simulator для устройства.
+    pub fn with_behavior(mut self, delay_ms: u16, silent: bool, force_exc: Option<u8>) -> Self {
+        self.delay_ms = delay_ms;
+        self.silent = silent;
+        self.force_exc = force_exc;
+        self
+    }
+
+    /// PDU с учётом error simulator: молчание → None, force_exc → exception-ответ.
+    pub fn reply_pdu(&mut self, pdu: &[u8]) -> Option<Vec<u8>> {
+        if self.silent {
+            return None;
+        }
+        if let Some(code) = self.force_exc {
+            let func = pdu.first().copied().unwrap_or(0);
+            return Some(vec![func | 0x80, code]);
+        }
+        Some(self.handle_pdu(pdu))
     }
 
     fn in_range(len: usize, addr: u16, qty: u16) -> std::result::Result<usize, ExceptionCode> {
@@ -272,6 +323,20 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn error_simulator_reply_pdu() {
+        let mut sim = Sim::new(1);
+        let pdu = mb_proto::pdu::Request::ReadHoldingRegisters { addr: 0, qty: 1 }.encode();
+        sim.force_exc = Some(2);
+        assert_eq!(sim.reply_pdu(&pdu), Some(vec![0x83, 0x02]));
+        sim.force_exc = None;
+        sim.silent = true;
+        assert_eq!(sim.reply_pdu(&pdu), None);
+        sim.silent = false;
+        let ok = sim.reply_pdu(&pdu).expect("нормальный ответ");
+        assert_eq!(ok[0], 0x03);
+    }
+
     use mb_proto::pdu::{decode_response, Request};
 
     #[test]

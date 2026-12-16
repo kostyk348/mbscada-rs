@@ -942,6 +942,7 @@ async function refresh() {
     slaveTick();
     tourTick();
     mqttTick();
+    monPoll();
   } catch (e) { footer(t("err_prefix") + e, true); }
 }
 
@@ -1028,6 +1029,10 @@ function renderPollList() {
     const bound = cfg.connections.some((c) => c.id === p.conn_id);
     const slave = p.slave ? `slave ${p.slave}` : t("slave_from_conn");
     el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">${FUNC[p.func] || p.func} @${p.raw_start != null ? p.raw_start : p.start}×${p.qty} · ${slave} · ${FMTL[p.fmt] || p.fmt} · ${p.scan_ms}${t("ms")}${bound ? "" : ' · <span class="bad">' + esc(t("no_conn")) + "</span>"}</span></span>`;
+    // Порядок опросов = порядок таблиц на вкладке (отзыв v1.13): ▲▼ здесь
+    // и перетаскивание за шапку таблицы меняют одну и ту же cfg.polls.
+    if (i > 0) el.appendChild(miniBtn("▲", () => movePoll(i, -1), t("poll_up")));
+    if (i < cfg.polls.length - 1) el.appendChild(miniBtn("▼", () => movePoll(i, 1), t("poll_down")));
     el.appendChild(miniBtn(ICO.edit, () => editPoll(p)));
     el.appendChild(miniBtn(ICO.x, () => {
       if (editingPoll === p) { endPollEdit(); }
@@ -1216,6 +1221,15 @@ function buildGrid(grid) {
     fb.textContent = "\u25a6";
     fb.onclick = (e) => { e.stopPropagation(); floatToggle(p.id); };
     head.appendChild(fb);
+    // Второй режим плавающей таблицы (отзыв v1.13): «поверх всего приложения» ↔
+    // «в пределах вкладки». Кнопка видна только у отстыкованной таблицы.
+    const fm = document.createElement("button");
+    fm.className = "fmtsel floatmodebtn";
+    fm.title = t("float_mode_hint");
+    fm.textContent = "\u29c9";
+    fm.hidden = true;
+    fm.onclick = (e) => { e.stopPropagation(); floatModeToggle(p.id); };
+    head.appendChild(fm);
     // Save as Modbus Poll (.mbp) — byte-preserving for imported tables.
     const mb = document.createElement("button");
     mb.className = "fmtsel";
@@ -1306,19 +1320,34 @@ function floatApply(pid) {
   const rec = GRID.cards.get(pid);
   if (!rec || !rec.card) return;
   const card = rec.card;
-  const pos = FLOATS[pid] || { x: 100, y: 80 };
+  const pos = FLOATS[pid] || { x: 100, y: 80, mode: "app" };
+  const mode = pos.mode === "tab" ? "tab" : "app";
   card.classList.add("floated");
-  // Не вылезать за края: ширина карточки известна после позиционирования.
+  card.classList.toggle("floated-tab", mode === "tab");
+  // Не вылезать за края: в режиме «вкладка» границы — сама вкладка, иначе окно.
   card.style.left = "0px";
   card.style.top = "0px";
   const w = card.offsetWidth || 480;
   const h = card.offsetHeight || 300;
-  card.style.left = Math.min(Math.max(4, pos.x), Math.max(4, window.innerWidth - w - 8)) + "px";
-  card.style.top = Math.min(Math.max(4, pos.y), Math.max(4, window.innerHeight - h - 8)) + "px";
+  const hostW = mode === "tab" ? (card.offsetParent ? card.offsetParent.clientWidth : $("viewTables").clientWidth) : window.innerWidth;
+  const hostH = mode === "tab" ? (card.offsetParent ? card.offsetParent.clientHeight : window.innerHeight) : window.innerHeight;
+  card.style.left = Math.min(Math.max(4, pos.x), Math.max(4, hostW - w - 8)) + "px";
+  card.style.top = Math.min(Math.max(4, pos.y), Math.max(4, hostH - h - 8)) + "px";
   card.style.right = "auto";
   card.dataset.floated = "1";
   const fb = card.querySelector(".floatbtn");
   if (fb) fb.textContent = "\u2756";
+  const fm = card.querySelector(".floatmodebtn");
+  if (fm) { fm.hidden = false; fm.textContent = mode === "tab" ? "\u2912" : "\u29c9"; }
+}
+
+/** Переключить режим плавающей таблицы: «поверх всего» ↔ «в пределах вкладки». */
+function floatModeToggle(pid) {
+  const cur = FLOATS[pid] || { x: 100, y: 80, mode: "app" };
+  cur.mode = (cur.mode === "tab") ? "app" : "tab";
+  FLOATS[pid] = cur;
+  floatSave();
+  floatApply(pid);
 }
 
 function floatToggle(pid) {
@@ -1327,6 +1356,9 @@ function floatToggle(pid) {
   const card = rec.card;
   if (card.dataset.floated === "1") {
     card.classList.remove("floated");
+    card.classList.remove("floated-tab");
+    const fm0 = card.querySelector(".floatmodebtn");
+    if (fm0) fm0.hidden = true;
     card.style.left = card.style.top = card.style.right = "";
     card.dataset.floated = "";
     delete FLOATS[pid];
@@ -1346,7 +1378,7 @@ function floatToggle(pid) {
     const fb = card.querySelector(".floatbtn");
     if (fb) fb.textContent = "\u2588";
   } else {
-    FLOATS[pid] = { x: Math.round(window.innerWidth * 0.55), y: 90 };
+    FLOATS[pid] = { x: Math.round(window.innerWidth * 0.55), y: 90, mode: "app" };
     floatSave();
     floatApply(pid);
   }
@@ -1355,6 +1387,15 @@ function floatToggle(pid) {
 /** Эффективный порядок опросов: из проекта, а без него — из снапшота движка. */
 function pollsOrder() {
   return cfg.polls.length ? cfg.polls : (snap && snap.polls ? snap.polls : []);
+}
+
+/** Переставить опрос в cfg.polls (порядок = порядок таблиц). */
+function movePoll(i, d) {
+  const j = i + d;
+  if (i < 0 || j < 0 || i >= cfg.polls.length || j >= cfg.polls.length) return;
+  const [m] = cfg.polls.splice(i, 1);
+  cfg.polls.splice(j, 0, m);
+  apply();
 }
 
 function bindCardDrag(card, head, pid) {
@@ -1381,7 +1422,7 @@ function bindCardDrag(card, head, pid) {
         const x = Math.max(4, e2.clientX - sx), y = Math.max(4, e2.clientY - sy);
         card.style.left = x + "px";
         card.style.top = y + "px";
-        FLOATS[pid] = { x, y };
+        FLOATS[pid] = { ...(FLOATS[pid] || {}), x, y };
       };
       const up = () => {
         floatSave();
@@ -2001,8 +2042,13 @@ function wireForms() {
   // Slave-симулятор: старт/стоп + сохранение настроек в проекте.
   const sbs = $("slBtnStart");
   if (sbs) sbs.onclick = slaveStart;
+  const sua = $("slUnitAdd");
+  if (sua) sua.onclick = () => slaveUnitAdd();
   bindLogFilters();
   bindSlaveLogFilters();
+  bindMonitor();
+  bindScanner();
+  renderSlaveUnits();
   fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
   if (sbp) sbp.onclick = slaveStop;
@@ -2062,6 +2108,12 @@ function wireForms() {
       $("viewTables").hidden = v !== "tables";
       $("viewSchema").hidden = v !== "schema";
       if ($("viewSlave")) $("viewSlave").hidden = v !== "slave";
+      if ($("viewMonitor")) {
+        const pinned = $("monPin") && $("monPin").checked;
+        $("viewMonitor").hidden = !(v === "monitor" || pinned);
+        $("viewMonitor").classList.toggle("pinned", pinned && v !== "monitor");
+        if (v === "monitor" || pinned) monPoll();
+      }
       if (v === "schema") renderSchema();
       if (v === "slave") { slaveSyncForm(); renderSlaveStatus(); slaveRefreshNow(); }
     };
@@ -2397,6 +2449,95 @@ function slaveCfg() {
   return g;
 }
 
+/** Устройства на шине (отзыв v1.13): список {unit, size, delay, mode} в cfg.slave.
+ *  Мигрирует из старого поля units ("1,2,3") + areaSize. */
+function slaveUnitsCfg() {
+  const g = slaveCfg();
+  if (!Array.isArray(g.unitsCfg) || !g.unitsCfg.length) {
+    const ids = (typeof SlaveUtils !== "undefined" && SlaveUtils.parseSlaveUnits)
+      ? SlaveUtils.parseSlaveUnits(g.units, g.unit)
+      : [Number(g.unit) || 1];
+    const sz = (typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
+      ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536;
+    g.unitsCfg = ids.map((u) => ({ unit: u, size: sz, delay: 0, mode: "ok" }));
+  }
+  // Нормализуем НА МЕСТЕ: объекты не пересоздаём — на них держатся
+  // обработчики строк таблицы (иначе тик снапшота «отвязывал» правки).
+  for (const c of g.unitsCfg) {
+    c.unit = Math.max(0, Math.min(247, Number(c.unit) || 1));
+    c.size = Math.max(1, Math.min(65536, Number(c.size) || 65536));
+    c.delay = Math.max(0, Math.min(60000, Number(c.delay) || 0));
+    c.mode = c.mode === "silent" || c.mode === "exc" ? c.mode : "ok";
+  }
+  g.unitsCfg.sort((a, b) => a.unit - b.unit);
+  const seen = new Set();
+  g.unitsCfg = g.unitsCfg.filter((c) => { if (seen.has(c.unit)) return false; seen.add(c.unit); return true; });
+  g.units = g.unitsCfg.map((c) => c.unit).join(",");
+  g.unit = g.unitsCfg[0].unit;
+  if (!g.unitsCfg.some((c) => c.unit === Number(g.editUnit))) g.editUnit = g.unit;
+  return g.unitsCfg;
+}
+
+/** Таблица «Устройства на шине»: ID, диапазон, задержка, error simulator. */
+function renderSlaveUnits() {
+  const tb = $("slUnitRows");
+  if (!tb) return;
+  const g = slaveCfg();
+  const cfgs = slaveUnitsCfg();
+  tb.innerHTML = "";
+  for (const c of cfgs) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input class="u-id" type="number" min="0" max="247" value="${c.unit}" /></td>
+      <td><input class="u-size" type="number" min="1" max="65536" value="${c.size}" /></td>
+      <td><input class="u-delay" type="number" min="0" max="60000" value="${c.delay}" /></td>
+      <td>
+        <select class="u-mode">
+          <option value="ok"${c.mode === "ok" ? " selected" : ""}>${esc(t("sl_mode_ok"))}</option>
+          <option value="silent"${c.mode === "silent" ? " selected" : ""}>${esc(t("sl_mode_silent"))}</option>
+          <option value="exc"${c.mode === "exc" ? " selected" : ""}>${esc(t("sl_mode_exc"))}</option>
+        </select>
+      </td>
+      <td><button class="mini u-del" title="${esc(t("w_del"))}">${ICO.x}</button></td>`;
+    const changed = () => {
+      slaveUnitsCfg();
+      g.unitsCfg = g.unitsCfg;
+      if (SLV.running) footer(t("sl_need_restart"));
+    };
+    tr.querySelector(".u-id").onchange = (e) => { c.unit = Number(e.target.value); slaveUnitsCfg(); renderSlaveUnits(); fillSlaveUnitSelect(); changed(); };
+    tr.querySelector(".u-size").onchange = (e) => { c.size = Number(e.target.value); changed(); };
+    tr.querySelector(".u-delay").onchange = (e) => { c.delay = Number(e.target.value); changed(); };
+    tr.querySelector(".u-mode").onchange = (e) => { c.mode = e.target.value; changed(); };
+    tr.querySelector(".u-del").onclick = () => {
+      const cur = slaveUnitsCfg();
+      if (cur.length <= 1) { footer(t("sl_units_need"), true); return; }
+      g.unitsCfg = cur.filter((x) => x !== c);
+      slaveUnitsCfg();
+      renderSlaveUnits();
+      fillSlaveUnitSelect();
+      changed();
+    };
+    tb.appendChild(tr);
+  }
+}
+
+/** Добавить устройство с первым свободным ID. */
+function slaveUnitAdd() {
+  const g = slaveCfg();
+  const cfgs = slaveUnitsCfg();
+  if (cfgs.length >= 64) { footer(t("sl_too_many"), true); return; }
+  const used = new Set(cfgs.map((c) => c.unit));
+  let id = 1;
+  while (used.has(id) && id < 247) id += 1;
+  const sz = (typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
+    ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536;
+  g.unitsCfg.push({ unit: id, size: sz, delay: 0, mode: "ok" });
+  slaveUnitsCfg();
+  renderSlaveUnits();
+  fillSlaveUnitSelect();
+  if (SLV.running) footer(t("sl_need_restart"));
+}
+
 function slaveSyncForm() {
   const g = slaveCfg();
   const map = {
@@ -2419,16 +2560,19 @@ function slaveSyncForm() {
   const bar = $("slSerialBar");
   if (bar) bar.hidden = g.mode !== "serial";
   if (g.mode === "serial") fillSlaveSerialPorts();
+  renderSlaveUnits();
 }
 
 /** Селект «какое устройство правим» — из запущенного банка. */
 function fillSlaveUnitSelect() {
   const sel = $("slEditUnit");
   if (!sel) return;
-  const units = SLV.units && SLV.units.length ? SLV.units : [SLV.unit || 1];
-  const cur = String(Number(slaveCfg().editUnit) || SLV.unit || units[0]);
+  const cfgIds = (typeof slaveUnitsCfg === "function") ? slaveUnitsCfg().map((c) => c.unit) : [];
+  const units = SLV.units && SLV.units.length ? SLV.units : (cfgIds.length ? cfgIds : [SLV.unit || 1]);
+  const cur = String(Number(slaveCfg().editUnit) || units[0]);
   sel.innerHTML = units.map((u) => `<option value="${u}">Slave ${u}</option>`).join("");
   sel.value = units.includes(Number(cur)) ? cur : String(units[0]);
+  slaveCfg().editUnit = Number(sel.value);
 }
 
 function slaveModeLabel() {
@@ -2465,10 +2609,19 @@ async function slaveStart() {
   if (!hasTauri) { footer(t("sl_need_app"), true); return; }
   const g = slaveCfg();
   try {
+    // Устройства на шине (v1.13): у каждого свой ID, диапазон и error simulator.
+    const cfgs = slaveUnitsCfg();
     const args = {
       port: Math.max(1, Math.min(65535, Number(g.port) || 10502)),
-      unit: Math.max(0, Math.min(247, Number(g.unit) || 1)),
-      units: SlaveUtils.parseSlaveUnits(g.units, g.unit),
+      unit: cfgs[0].unit,
+      units: cfgs.map((c) => c.unit),
+      unitCfg: cfgs.map((c) => ({
+        unit: c.unit,
+        size: c.size,
+        delayMs: c.delay,
+        silent: c.mode === "silent",
+        exc: c.mode === "exc" ? 2 : null,
+      })),
       mode: g.mode || "tcp",
       serial: null,
     };
@@ -2795,7 +2948,7 @@ function condText(c, labels) {
     default: return c.kind;
   }
 }
-function miniBtn(html, fn) { const b = document.createElement("button"); b.className = "mini"; b.innerHTML = html; b.onclick = fn; return b; }
+function miniBtn(html, fn, title) { const b = document.createElement("button"); b.className = "mini"; b.innerHTML = html; b.onclick = fn; if (title) b.title = title; return b; }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function footer(text, bad) { const b = $("errbar"); b.className = "errbar" + (bad ? " bad" : ""); b.textContent = text; }
 
@@ -2895,6 +3048,20 @@ function buildWidget(canvas, w) {
     el.classList.add("wstate");
     el.innerHTML = `<div class="wstate-val">—</div><div class="wlabel">${esc(name)}</div>`;
     refs.state = el.querySelector(".wstate-val");
+  } else if (w.type === "input") {
+    // Поле ручного ввода значения (отзыв v1.13): ввели число + Enter → запись
+    // в регистр. Текущее значение — в placeholder, цвет — от правила.
+    el.classList.add("winputbox");
+    el.innerHTML = `<div class="wlabel">${esc(name)}</div>` +
+      `<input type="text" class="winput" inputmode="numeric" placeholder="${esc(t("w_input_ph"))}" title="${esc(t("w_dbl_hint"))}" />`;
+    refs.inp = el.querySelector(".winput");
+    refs.inp.onmousedown = (ev) => ev.stopPropagation(); // поле не тащит виджет
+    refs.inp.onkeydown = (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") { inputWrite(w, refs.inp.value); refs.inp.value = ""; refs.inp.blur(); }
+      if (ev.key === "Escape") { refs.inp.value = ""; refs.inp.blur(); }
+    };
+    refs.inp.onchange = () => { if (refs.inp.value.trim() !== "") { inputWrite(w, refs.inp.value); refs.inp.value = ""; } };
   } else if (w.type === "slider") {
     el.classList.add("wslider");
     el.innerHTML = `<div class="wlabel">${esc(name)}</div><input type="range" class="rslider" /><div class="slval mono">—</div>`;
@@ -2934,6 +3101,10 @@ function buildWidget(canvas, w) {
   };
   el.appendChild(del);
   el.ondblclick = () => openWidgetModal(w);
+  el.title = t("w_click_hint");
+  // Настройки — двойной клик И правая кнопка мыши (отзыв v1.13: «не каждый
+  // догадается про двойной клик»).
+  el.oncontextmenu = (ev) => { ev.preventDefault(); openWidgetModal(w); };
   el.onmousedown = (ev) => startDrag(ev, w, el);
   canvas.appendChild(el);
   SC.els.set(w.id, refs);
@@ -2981,9 +3152,21 @@ function updateSchemaTick() {
     if (st.bg || st.fg) refs.el.style.borderColor = st.bg || st.fg;
     else refs.el.style.borderColor = "";
     if (refs.type === "lamp") {
-      const color = st.color || (row && (row.raw || 0) > 0 ? "#22c55e" : "#1f2937");
+      // Лампа по биту регистра (отзыв v1.13): w.bit = 0..15 → горит, только если
+      // этот бит равен 1. Без w.bit — прежнее «регистр ненулевой».
+      const hasBit = w.bit != null && Number.isFinite(Number(w.bit));
+      const on = row && (hasBit
+        ? (((row.raw || 0) >> (Number(w.bit) & 15)) & 1) === 1
+        : (row.raw || 0) > 0);
+      const color = st.color || (on ? "#22c55e" : "#1f2937");
       refs.lamp.style.background = color;
       refs.lamp.style.boxShadow = `0 0 10px ${color}`;
+    } else if (refs.type === "input") {
+      // Поле ввода: в placeholder — живое значение (пока поле не редактируют).
+      if (refs.inp && document.activeElement !== refs.inp) {
+        refs.inp.placeholder = row ? `${row.display}${row.unit ? " " + row.unit : ""}` : t("w_input_ph");
+      }
+      refs.inp.style.borderColor = st.color || "";
     } else if (refs.type === "value") {
       refs.val.textContent = row ? `${row.display} ${row.unit || ""}` : "—";
       refs.val.style.color = st.fg || "";
@@ -2992,7 +3175,11 @@ function updateSchemaTick() {
       // row.name — показываем его; без ветки — живое значение. Красится
       // правилом (цвет ветки), как строка в таблице.
       const dyn = row && row.name && row.name !== name;
-      refs.state.textContent = row ? (dyn ? row.name : `${row.display}${row.unit ? " " + row.unit : ""}`) : "—";
+      const hasBitS = w.bit != null && Number.isFinite(Number(w.bit));
+      const bitVal = row && hasBitS ? (((row.raw || 0) >> (Number(w.bit) & 15)) & 1) : null;
+      refs.state.textContent = row
+        ? (bitVal != null && !dyn ? String(bitVal) : (dyn ? row.name : `${row.display}${row.unit ? " " + row.unit : ""}`))
+        : "—";
       refs.state.style.color = st.fg || "";
       refs.state.style.background = st.bg || "";
     } else if (refs.type === "bar") {
@@ -3022,8 +3209,12 @@ function updateSchemaTick() {
       }
       refs.slval.textContent = row ? row.display : "—";
     } else if (refs.type === "button") {
+      const hasBitB = w.bit != null && Number.isFinite(Number(w.bit));
       const onV = w.onVal != null ? Number(w.onVal) : 1;
-      const on = row && (row.raw || 0) === onV;
+      // Кнопка по биту (отзыв v1.13): состояние — бит регистра, а не всё число.
+      const on = row && (hasBitB
+        ? (((row.raw || 0) >> (Number(w.bit) & 15)) & 1) === 1
+        : (row.raw || 0) === onV);
       refs.btn.className = "mbtn" + (on ? " on" : "");
       refs.btn.textContent = w.btnLabel || (on ? "ВКЛ" : "ВЫКЛ");
     }
@@ -3086,11 +3277,31 @@ async function buttonWrite(w) {
   const onV = w.onVal != null ? Number(w.onVal) : 1;
   const offV = w.offVal != null ? Number(w.offVal) : 0;
   const cur = row ? (row.raw || 0) : null;
+  // Кнопка по биту (отзыв v1.13): щёлкаем одним битом регистра (XOR маски).
+  const hasBit = w.bit != null && Number.isFinite(Number(w.bit));
+  const bitIdx = hasBit ? (Number(w.bit) & 15) : 0;
+  const mask = hasBit ? (1 << bitIdx) : 0;
   // Тумблер: если сейчас «вкл» — пишем «выкл», и наоборот.
-  const target = cur === onV ? offV : onV;
+  const target = hasBit
+    ? (((cur || 0) ^ mask) & 0xffff)
+    : (cur === onV ? offV : onV);
   try {
     await invoke("write_value", { pollId: w.poll, addr: w.addr, value: target & 0xffff });
     footer(tfmt("wrote", { addr: w.addr, v: target }));
+    refresh();
+  } catch (e) { footer(String(e), true); }
+}
+
+// Ручной ввод значения виджетом «Поле ввода» (отзыв v1.13): число 0..65535 → запись
+// в регистр. Экранирование/масштаб не применяются — пишется raw.
+async function inputWrite(w, str) {
+  if (w.calc) { footer(t("wr_calc_ro"), true); return; }
+  const v = Number(String(str).trim().replace(",", "."));
+  if (!Number.isFinite(v) || v < 0 || v > 65535) { footer(t("w_not_num"), true); return; }
+  if (!hasTauri) { footer(t("write_only_app"), true); return; }
+  try {
+    await invoke("write_value", { pollId: w.poll, addr: w.addr, value: Math.round(v) & 0xffff });
+    footer(tfmt("wrote", { addr: w.addr, v: Math.round(v) }));
     refresh();
   } catch (e) { footer(String(e), true); }
 }
@@ -3103,6 +3314,10 @@ function openWidgetModal(w) {
   if (w.type === "bar" || w.type === "gauge" || w.type === "trend") {
     fields.push(["min", t("w_min"), w.min != null ? w.min : ""]);
     fields.push(["max", t("w_max"), w.max != null ? w.max : ""]);
+  }
+  // Бит регистра (отзыв v1.13): лампа/состояние реагируют на бит, кнопка пишет бит.
+  if (w.type === "lamp" || w.type === "state" || w.type === "button") {
+    fields.push(["bit", t("w_bit"), w.bit != null ? w.bit : ""]);
   }
   if (w.type === "gauge") fields.push(["unit", t("w_unit"), w.unit || ""]);
   if (w.type === "slider") {
@@ -3615,6 +3830,238 @@ function initTrendUi() {
   if (modal) modal.onclick = (ev) => { if (ev.target === modal) trendClose(); };
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && modal && !modal.hidden) trendClose(); });
   window.addEventListener("resize", () => { if (modal && !modal.hidden) renderTrend(); });
+}
+
+/* ---- Сканер устройств на шине (отзыв v1.13, рис. 9) ----------------------- */
+function scanConnList() {
+  return (cfg.connections || []).filter((c) => c && c.id != null);
+}
+
+function scanOpen() {
+  const m = $("scanModal");
+  if (!m) return;
+  const sel = $("scanConn");
+  const conns = scanConnList();
+  sel.innerHTML = conns.length
+    ? conns.map((c) => `<option value="${esc(String(c.id))}">${esc(describe(c))}</option>`).join("")
+    : `<option value="">—</option>`;
+  $("scanStatus").textContent = conns.length ? "" : t("scan_need_conn");
+  $("scanList").innerHTML = "";
+  $("scanRun").disabled = !conns.length;
+  m.hidden = false;
+}
+
+function scanClose() {
+  const m = $("scanModal");
+  if (m) m.hidden = true;
+}
+
+async function scanRunNow() {
+  if (!hasTauri) { footer(t("write_only_app"), true); return; }
+  const conns = scanConnList();
+  const conn = conns.find((c) => String(c.id) === String($("scanConn").value)) || conns[0];
+  if (!conn) { $("scanStatus").textContent = t("scan_need_conn"); return; }
+  const from = Math.max(1, Math.min(247, Number($("scanFrom").value) || 1));
+  const to = Math.max(1, Math.min(247, Number($("scanTo").value) || 1));
+  const func = Number($("scanFunc").value) || 3;
+  const start = Math.max(0, Math.min(65535, Number($("scanStart").value) || 0));
+  const qty = Math.max(1, Number($("scanQty").value) || 1);
+  const timeoutMs = Math.max(20, Math.min(5000, Number($("scanTimeout").value) || 150));
+  const st = $("scanStatus");
+  st.textContent = `${t("scan_running")} ${from}…${to}`;
+  $("scanRun").disabled = true;
+  $("scanList").innerHTML = "";
+  try {
+    const hits = await invoke("scan_units", { conn, from, to, func, start, qty, timeoutMs });
+    if (!hits || !hits.length) {
+      st.textContent = t("scan_none");
+    } else {
+      st.textContent = tfmt("scan_found", { N: hits.length });
+      const box = $("scanList");
+      for (const h of hits) {
+        const row = document.createElement("div");
+        row.className = "scan-row";
+        row.innerHTML = `<span class="scan-id">Slave ${h.unit}</span>` +
+          `<span class="sub">${h.exc ? "exception · " : ""}${Number(h.ms).toFixed(1)} мс</span>` +
+          `<span class="grow"></span>`;
+        const b = document.createElement("button");
+        b.className = "mini";
+        b.textContent = t("scan_add_poll");
+        b.onclick = () => scanAddPoll(conn, h.unit, func, start, qty);
+        row.appendChild(b);
+        box.appendChild(row);
+      }
+    }
+  } catch (e) {
+    st.textContent = t("scan_err_prefix") + String(e);
+  }
+  $("scanRun").disabled = false;
+}
+
+/** Создать опрос для найденного устройства (настройки — как в форме опроса). */
+function scanAddPoll(conn, unitId, func, start, qty) {
+  if (!Array.isArray(cfg.polls)) cfg.polls = [];
+  const id = (cfg.polls.reduce((m, p) => Math.max(m, p.id || 0), 0) + 1) % 100000000;
+  const q = func <= 2 ? Math.min(qty, 2000) : Math.min(qty, 125);
+  cfg.polls.push({
+    id,
+    enabled: true,
+    name: `Slave ${unitId}`,
+    conn_id: conn.id,
+    slave: unitId,
+    func,
+    start,
+    raw_start: start,
+    qty: q,
+    scan_ms: 1000,
+    fmt: "u16",
+    mult: 1,
+    div: 1,
+    offset: 0,
+    unit: "",
+    base_one: false,
+    notation: "raw",
+    labels: {},
+    alarms: {},
+  });
+  apply();
+  footer(t("scan_added") + `: Slave ${unitId}`);
+}
+
+function bindScanner() {
+  const b = $("scanOpen");
+  if (b) b.onclick = scanOpen;
+  const c = $("scanClose");
+  if (c) c.onclick = scanClose;
+  const r = $("scanRun");
+  if (r) r.onclick = () => scanRunNow();
+  const m = $("scanModal");
+  if (m) m.addEventListener("mousedown", (e) => { if (e.target === m) m.hidden = true; });
+}
+
+/* ---- Сырой монитор: всё, что летает по портам (отзыв v1.13) --------------- */
+// Объединённая лента: журнал обмена мастера (движок) + кадры slave-симулятора.
+// Фильтры: функция, устройство, начальный регистр, источник (мастер/slave).
+// «Поверх всего» (monPin) — вкладка остаётся плавающей поверх остальных вкладок.
+const MON = { n: 0, top: "", func: "", unit: "", addr: "", src: "" };
+
+function monVisible() {
+  const v = $("viewMonitor");
+  return !!(v && !v.hidden);
+}
+
+async function monPoll() {
+  if (!hasTauri || !monVisible()) return;
+  let list = [];
+  try { list = await invoke("raw_monitor"); } catch { return; }
+  fillMonFilters(list);
+  renderMon(list);
+}
+
+function fillMonFilters(list) {
+  const f = $("monFunc"), u = $("monUnit");
+  const funcs = [...new Set(list.map((e) => e.func).filter((x) => x != null))].sort((a, b) => a - b);
+  const units = [...new Set(list.map((e) => e.unit).filter((x) => x != null))].sort((a, b) => a - b);
+  if (f) {
+    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
+    f.value = MON.func || "";
+  }
+  if (u) {
+    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
+    u.value = MON.unit || "";
+  }
+}
+
+function monPass(e) {
+  if (MON.src && e.src !== MON.src) return false;
+  if (MON.func !== "" && String(e.func ?? "") !== MON.func) return false;
+  if (MON.unit !== "" && String(e.unit ?? "") !== MON.unit) return false;
+  if (MON.addr !== "" && String(e.addr ?? "") !== MON.addr) return false;
+  return true;
+}
+
+function monKey(e) {
+  return e.ts_ms + "|" + e.src + "|" + e.dir + "|" + (e.func ?? "") + "|" + (e.unit ?? "") + "|" + (e.addr ?? "") + "|" + e.text;
+}
+
+function monAppendEl(frag, e) {
+  const el = document.createElement("div");
+  el.className = "e" + (e.ok ? "" : " bad");
+  const tag = (e.func != null ? `<span class="ltag">FC${e.func}</span>` : "") +
+    (e.unit != null ? `<span class="ltag">U${e.unit}</span>` : "") +
+    (e.addr != null ? `<span class="ltag">@${e.addr}</span>` : "");
+  const tm = new Date(e.ts_ms || Date.now()).toLocaleTimeString();
+  el.innerHTML = `<span class="dir">${tm}</span><span class="ltag msrc">${e.src === "slave" ? "slv" : "mst"}</span><span class="dir">${esc(e.dir)}</span>${tag} ${esc(e.text)}`;
+  frag.appendChild(el);
+}
+
+function renderMon(list) {
+  const box = $("monLog");
+  if (!box) return;
+  const items = list.filter(monPass);
+  if (!items.length) {
+    if (MON.n !== 0) {
+      box.innerHTML = `<div class="empty">${esc(t("mon_empty"))}</div>`;
+      MON.n = 0;
+      MON.top = "";
+    }
+    return;
+  }
+  const top = monKey(items[0]);
+  const rebuild = () => {
+    box.innerHTML = "";
+    const f = document.createDocumentFragment();
+    for (const e of items.slice(0, 300)) monAppendEl(f, e);
+    box.appendChild(f);
+    MON.n = Math.min(items.length, 300);
+    MON.top = top;
+  };
+  if (!MON.n) { rebuild(); return; }
+  const known = items.slice(0, 120).findIndex((e) => monKey(e) === MON.top);
+  if (items.length < MON.n || known === -1) { rebuild(); return; }
+  if (known === 0) return;
+  const f = document.createDocumentFragment();
+  for (const e of items.slice(0, known)) monAppendEl(f, e);
+  box.insertBefore(f, box.firstChild);
+  while (box.children.length > 300) box.removeChild(box.lastChild);
+  MON.n = Math.min(items.length, 300);
+  MON.top = top;
+}
+
+function bindMonitor() {
+  const pin = $("monPin");
+  if (pin) pin.onchange = () => {
+    const act = document.querySelector(".tab.active");
+    const isMon = act && act.dataset.view === "monitor";
+    const vm = $("viewMonitor");
+    if (!vm) return;
+    vm.hidden = !(isMon || pin.checked);
+    vm.classList.toggle("pinned", pin.checked && !isMon);
+    if (!vm.hidden) monPoll();
+  };
+  const apply = () => {
+    MON.func = ($("monFunc") && $("monFunc").value) || "";
+    MON.unit = ($("monUnit") && $("monUnit").value) || "";
+    MON.addr = ($("monAddr") && $("monAddr").value.trim()) || "";
+    MON.src = ($("monSrc") && $("monSrc").value) || "";
+    MON.n = 0;
+    MON.top = "";
+    monPoll();
+  };
+  for (const id of ["monFunc", "monUnit", "monSrc"]) {
+    const el = $(id);
+    if (el) el.onchange = apply;
+  }
+  const ad = $("monAddr");
+  if (ad) ad.oninput = apply;
+  const clr = $("monClear");
+  if (clr) clr.onclick = () => {
+    if ($("monLog")) $("monLog").innerHTML = "";
+    MON.n = 0;
+    MON.top = "";
+  };
 }
 
 if (document.readyState === "loading") {

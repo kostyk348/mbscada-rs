@@ -159,6 +159,8 @@ struct SlaveRun {
     port: u16,
     /// Serial settings as requested (None in TCP modes).
     serial_cfg: Option<SlaveSerialDto>,
+    /// Конфигурация устройств (размеры + error simulator) для проверки «не изменилось».
+    cfgs: Vec<SlaveUnitDto>,
 }
 
 impl SlaveRun {
@@ -173,11 +175,12 @@ impl SlaveRun {
 
     /// True when a Start request repeats the currently running settings
     /// (idempotent no-op). Anything different means: restart the transport.
-    fn matches(&self, port: u16, units: &[u8], mode: &str, serial: Option<&SlaveSerialDto>) -> bool {
+    fn matches(&self, port: u16, units: &[u8], mode: &str, serial: Option<&SlaveSerialDto>, cfgs: &[SlaveUnitDto]) -> bool {
         self.mode == mode
             && self.units == units
             && (mode == "serial" || self.port == port)
             && self.serial_cfg.as_ref() == serial
+            && self.cfgs == cfgs
     }
 }
 
@@ -273,6 +276,38 @@ fn def_area_size() -> usize {
     65536
 }
 
+/// Устройство на шине (отзыв v1.13): свой ID, размер областей и error simulator —
+/// задержка ответа, молчание, принудительный exception.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SlaveUnitDto {
+    unit: u8,
+    /// Размер областей данных этого устройства (по умолчанию — общий `sizes`).
+    #[serde(default)]
+    size: Option<u32>,
+    #[serde(default)]
+    delay_ms: u16,
+    #[serde(default)]
+    silent: bool,
+    /// Код принудительного exception (1..=11); 0/None — норма.
+    #[serde(default)]
+    exc: Option<u8>,
+}
+
+impl SlaveUnitDto {
+    fn sizes(&self, fallback: DataSizes) -> DataSizes {
+        match self.size {
+            Some(n) => DataSizes::uniform((n as usize).clamp(1, 65536)),
+            None => fallback,
+        }
+    }
+    fn apply(&self, sim: &mut Sim) {
+        sim.delay_ms = self.delay_ms;
+        sim.silent = self.silent;
+        sim.force_exc = self.exc.filter(|x| (1..=11).contains(x));
+    }
+}
+
 impl SlaveSizesDto {
     fn to_sizes(self) -> DataSizes {
         DataSizes {
@@ -301,22 +336,40 @@ fn slave_start(
     sizes: Option<SlaveSizesDto>,
     mode: String,
     serial: Option<SlaveSerialDto>,
+    unit_cfg: Option<Vec<SlaveUnitDto>>,
 ) -> Result<SlaveStatus, String> {
-    let mut list: Vec<u8> = units.unwrap_or_default().into_iter().filter(|u| *u <= 247).collect();
-    if list.is_empty() {
-        list.push(unit);
-    }
-    list.sort_unstable();
-    list.dedup();
+    let area = sizes.map(|s| s.to_sizes()).unwrap_or_default();
+    // Устройства на шине (v1.13): либо подробный список unit_cfg (размер + error
+    // simulator на устройство), либо прежний список ID с общим размером.
+    let mut cfgs: Vec<SlaveUnitDto> = unit_cfg
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c.unit <= 247)
+        .collect();
+    cfgs.sort_by_key(|c| c.unit);
+    cfgs.dedup_by_key(|c| c.unit);
+    let list: Vec<u8> = if cfgs.is_empty() {
+        let mut l: Vec<u8> = units.unwrap_or_default().into_iter().filter(|u| *u <= 247).collect();
+        if l.is_empty() {
+            l.push(unit);
+        }
+        l.sort_unstable();
+        l.dedup();
+        for u in &l {
+            cfgs.push(SlaveUnitDto { unit: *u, size: None, delay_ms: 0, silent: false, exc: None });
+        }
+        l
+    } else {
+        cfgs.iter().map(|c| c.unit).collect()
+    };
     if list.len() > MAX_SLAVE_UNITS {
         return Err(format!("слишком много устройств: {} (максимум {MAX_SLAVE_UNITS})", list.len()));
     }
-    let area = sizes.map(|s| s.to_sizes()).unwrap_or_default();
     let primary = list[0];
 
     let mut g = slave.run.lock().map_err(|_| "lock".to_string())?;
     if let Some(r) = g.as_ref() {
-        if r.matches(port, &list, &mode, serial.as_ref()) {
+        if r.matches(port, &list, &mode, serial.as_ref(), &cfgs) {
             return Ok(slave_status_of(Some(r)));
         }
         // Settings changed while running — restart the transport with the
@@ -328,8 +381,9 @@ fn slave_start(
 
     let bank_struct = {
         let mut b = SimBank::new();
-        for u in &list {
-            b.add_unit(*u, area);
+        for c in &cfgs {
+            let sim = b.add_unit(c.unit, c.sizes(area));
+            c.apply(sim);
         }
         b
     };
@@ -341,9 +395,6 @@ fn slave_start(
             if d.port.trim().is_empty() {
                 return Err("не выбран COM-порт — выберите порт в панели и нажмите ⟳ Обновить, если адаптер появился недавно".into());
             }
-            if list.len() > 1 {
-                return Err("физическая линия COM/RS-485 обслуживает одно устройство — оставьте один Slave ID".into());
-            }
             let p = mb_sim::net::SerialParams {
                 port: d.port.clone(),
                 baud: d.baud,
@@ -351,11 +402,13 @@ fn slave_start(
                 data_bits: d.data_bits,
                 stop_bits: d.stop_bits,
             };
-            let sim = Arc::new(Mutex::new(Sim::with_sizes(primary, area)));
-            let srv = mb_sim::net::serve_serial_shared_monitored(Arc::clone(&sim), &p, Some(Arc::clone(&simlog)))
+            // v1.13 (отзыв): одна шина RS-485 — несколько slave-устройств (банк),
+            // у каждого свой ID, диапазон и error simulator.
+            let bank = Arc::new(Mutex::new(bank_struct));
+            let srv = mb_sim::net::serve_serial_bank_monitored(Arc::clone(&bank), &p, Some(Arc::clone(&simlog)))
                 .map_err(|e| e.to_string())?;
             let desc = srv.desc.clone();
-            (Arc::new(Mutex::new(bank_struct)), Some(sim), None, Some(srv), desc, Some(d))
+            (bank, None, None, Some(srv), desc, Some(d))
         }
         _ => {
             let bind = format!("0.0.0.0:{port}");
@@ -392,6 +445,7 @@ fn slave_start(
         desc,
         port,
         serial_cfg,
+        cfgs,
         log: Some(simlog),
     });
     Ok(st)
@@ -433,6 +487,78 @@ fn slave_log(slave: State<SlaveState>) -> Vec<SlaveLogDto> {
             text: e.text.clone(),
         })
         .collect()
+}
+
+/// Строка объединённого сырого монитора (мастер + slave-симулятор, отзыв v1.13).
+#[derive(Clone, Serialize)]
+struct RawMonDto {
+    src: String,
+    ts_ms: u64,
+    dir: String,
+    func: Option<u8>,
+    unit: Option<u8>,
+    addr: Option<u16>,
+    ok: bool,
+    text: String,
+}
+
+/// Начальный адрес регистра из текста строки: «addr=10», «addr 10», «@10».
+fn addr_from_text(t: &str) -> Option<u16> {
+    let i = t.find("addr")?;
+    let rest = t[i + 4..].trim_start_matches(|c: char| c == '=' || c == ' ');
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Сырой монитор: всё, что летает по портам — журнал обмена мастера (движок)
+/// и кадры slave-симулятора, новые первыми, с адресом регистра для фильтра.
+#[tauri::command]
+fn raw_monitor(state: State<AppState>, slave: State<SlaveState>) -> Vec<RawMonDto> {
+    let mut out: Vec<RawMonDto> = Vec::new();
+    {
+        let g = state.engine.lock().unwrap();
+        if let Some(e) = g.as_ref() {
+            let snap = e.snapshot();
+            let ts = snap.ts_ms.min(u64::MAX as u128) as u64;
+            for (i, c) in snap.log.iter().take(300).enumerate() {
+                out.push(RawMonDto {
+                    src: "master".into(),
+                    // Один ts на снапшот: убывающий сдвиг сохраняет порядок «новые первыми».
+                    ts_ms: ts.saturating_sub(i as u64),
+                    dir: c.dir.clone(),
+                    func: c.func,
+                    unit: c.unit,
+                    addr: addr_from_text(&c.text),
+                    ok: c.ok,
+                    text: format!("{}: {}", c.conn, c.text),
+                });
+            }
+        }
+    }
+    {
+        let g = slave.run.lock().map_err(|_| "lock".to_string()).ok();
+        if let Some(run) = g.as_deref().and_then(|g| g.as_ref()) {
+            if let Some(log) = run.log.as_ref() {
+                if let Ok(buf) = log.lock() {
+                    for e in buf.iter().take(300) {
+                        out.push(RawMonDto {
+                            src: "slave".into(),
+                            ts_ms: e.ts_ms,
+                            dir: e.dir.to_string(),
+                            func: e.func,
+                            unit: e.unit,
+                            addr: addr_from_text(&e.text),
+                            ok: e.ok,
+                            text: e.text.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+    out.truncate(600);
+    out
 }
 
 /// Stop the slave simulator and release the port.
@@ -603,6 +729,59 @@ fn list_serial_ports() -> Vec<PortInfo> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Найденное устройство при сканировании шины (отзыв v1.13).
+#[derive(Clone, Serialize)]
+struct ProbeHitDto {
+    unit: u8,
+    ms: f64,
+    /// true, если устройство ответило exception-кодом (живое, но не на этот запрос).
+    exc: bool,
+}
+
+/// Сканер устройств на шине (отзыв v1.13, рис. 9): перебрать диапазон Slave ID
+/// и вернуть тех, кто ответил на запрос чтения. Соединение берётся из панели
+/// «Соединения» (COM / RTU-over-TCP / TCP) — со всеми его параметрами линии.
+#[tauri::command]
+fn scan_units(
+    conn: Connection,
+    from: u8,
+    to: u8,
+    func: u8,
+    start: u16,
+    qty: u16,
+    timeout_ms: u32,
+) -> Result<Vec<ProbeHitDto>, String> {
+    let from = from.clamp(1, 247);
+    let to = to.clamp(1, 247);
+    if from > to {
+        return Err("начальный Slave ID больше конечного".into());
+    }
+    let mut c = conn;
+    c.timeout_ms = timeout_ms.clamp(20, 5000);
+    let mut tr = mb_engine::open_transport(&c).map_err(|e| e.to_string())?;
+    let req = match func {
+        1 => mb_proto::pdu::Request::ReadCoils { addr: start, qty: qty.clamp(1, 2000) }.encode(),
+        2 => mb_proto::pdu::Request::ReadDiscreteInputs { addr: start, qty: qty.clamp(1, 2000) }.encode(),
+        4 => mb_proto::pdu::Request::ReadInputRegisters { addr: start, qty: qty.clamp(1, 125) }.encode(),
+        _ => mb_proto::pdu::Request::ReadHoldingRegisters { addr: start, qty: qty.clamp(1, 125) }.encode(),
+    };
+    let mut hits = Vec::new();
+    for u in from..=to {
+        let t0 = std::time::Instant::now();
+        if let Ok(resp) = tr.call(u, &req) {
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            match mb_proto::pdu::decode_response(&resp) {
+                Ok(_) => hits.push(ProbeHitDto { unit: u, ms, exc: false }),
+                Err(mb_proto::ProtoError::Exception(_)) => {
+                    hits.push(ProbeHitDto { unit: u, ms, exc: true });
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(hits)
 }
 
 /// Open the transport once to verify the settings (serial port / TCP reachable).
@@ -1000,6 +1179,8 @@ pub fn run() {
             slave_stop,
             slave_status,
             slave_log,
+            raw_monitor,
+            scan_units,
             slave_read,
             slave_write,
         ])
