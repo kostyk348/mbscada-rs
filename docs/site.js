@@ -14,7 +14,7 @@ var DICT = {
     "hero.live": "All local — no cloud, no telemetry",
     "hero.title": "Modbus Poll, reimagined — in pure Rust.",
     "hero.sub": "A clean-room Modbus SCADA: poll TCP & RTU devices into live tables, import real Modbus Poll .mbp/.mbw files byte-exactly, style every row with a 32-branch rule tree, build operator mimics and emulate slave devices — in a single ~6 MB executable.",
-    "hero.cta.dl": "⬇ Download v1.10.0",
+    "hero.cta.dl": "⬇ Download v1.13",
     "hero.cta.gh": "★ View on GitHub",
 
     "stat1": "single executable",
@@ -57,6 +57,10 @@ var DICT = {
     "f15.d": "A signed Tauri updater checks on start and installs a new release in one click; every artifact is minisign-signed and tampered ones are rejected. Nothing installs silently — you decide.",
     "f16.t": "Native desktop look <span class=\"tag\">v1.10</span>",
     "f16.d": "Windows 11 / Fluent styling: flat panels with hairline separators, dense tables with tabular numerals, Tabler icons instead of emoji, IBM Plex Mono bundled — looks the same on every machine, works fully offline.",
+    "f17.t": "Devices on the bus + error simulator <span class=\"tag\">v1.13</span>",
+    "f17.d": "The slave simulator serves several devices on one line (even one RS-485 bus), each with its own ID, address range, response delay and error mode — normal, silent or exception 02. The master sees a late answer, silence or an exception — exactly what you need to test timeouts and retries.",
+    "f18.t": "Raw monitor &amp; bus scanner <span class=\"tag\">v1.13</span>",
+    "f18.d": "A dedicated Raw monitor tab: master and slave-simulator traffic in one feed, filters by function, unit, start register and source, line garbage as hex, accumulating history and an always-on-top mode. Plus a bus scanner: probe a Slave ID range on any connection and add a poll for every responder.",
 
     "sec.s.title": "A 30-second look",
     "sec.s.lead": "Real screenshots from the demo project — tables, mimic and the watch window, exactly as they ship.",
@@ -99,7 +103,7 @@ var DICT = {
 
     "sec.r.title": "Roadmap",
     "sec.r.lead": "Shipped so far and what’s next — open an issue if something matters to you.",
-    "r0": "v1.0–v1.10: live tables, rule tree, alarm panel, mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing, auto-update, native desktop UI",
+    "r0": "v1.0–v1.13: live tables, rule tree, alarm panel, mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing, auto-update, native desktop UI, raw monitor, bus scanner, bit-bound mimic widgets, devices + error simulator",
     "r1b": "Alarm history export with filters",
     "r2": "Trend plots for computed tags",
     "r3": "More mimic widgets and archive scheduling",
@@ -124,7 +128,7 @@ var DICT = {
     "hero.live": "Всё локально — без облака и телеметрии",
     "hero.title": "Modbus Poll, переосмысленный — на чистом Rust.",
     "hero.sub": "Clean-room SCADA для Modbus: опрос устройств по TCP и RTU в живые таблицы, byte-exact импорт настоящих файлов Modbus Poll (.mbp/.mbw), дерево правил на 32 ветки, операторская мимика и встроенный симулятор slave-устройств — в одном бинарнике ~6 МБ.",
-    "hero.cta.dl": "⬇ Скачать v1.10.0",
+    "hero.cta.dl": "⬇ Скачать v1.13",
     "hero.cta.gh": "★ Смотреть на GitHub",
 
     "stat1": "исполняемый файл",
@@ -167,6 +171,10 @@ var DICT = {
     "f15.d": "Подписанный Tauri updater проверяет релиз при старте и ставит его в один клик; каждый артефакт подписан minisign, подменённые отвергаются. Ничего не ставится молча — решаете вы.",
     "f16.t": "Нативный настольный вид <span class=\"tag\">v1.10</span>",
     "f16.d": "Стиль Windows 11 / Fluent: плоские панели с hairline-разделителями, плотные таблицы с табличными цифрами, иконки Tabler вместо эмодзи, IBM Plex Mono в комплекте — одинаково на любой машине, полностью оффлайн.",
+    "f17.t": "Устройства на шине + error simulator <span class=\"tag\">v1.13</span>",
+    "f17.d": "Slave-симулятор обслуживает несколько устройств на одной линии (хоть на шине RS-485): у каждого свой ID, диапазон, задержка ответа и режим ошибок — норма, молчание или exception 02. Мастер видит поздний ответ, тишину или исключение — то, что нужно для проверки таймаутов и ретраев.",
+    "f18.t": "Сырой монитор и сканер шины <span class=\"tag\">v1.13</span>",
+    "f18.d": "Отдельная вкладка «Сырой монитор»: трафик мастера и slave-симулятора в одной ленте, фильтры по функции, устройству, начальному регистру и источнику, мусор линии hex-строкой, накопительная история и режим «поверх всего». Плюс сканер шины: перебор диапазона Slave ID на любом соединении и опрос в один клик для каждого ответившего.",
 
     "sec.s.title": "Полминуты взгляда",
     "sec.s.lead": "Настоящие скриншоты из демо-проекта — таблицы, мимика и окно параметров ровно в том виде, в каком поставляются.",
@@ -209,7 +217,7 @@ var DICT = {
 
     "sec.r.title": "Планы",
     "sec.r.lead": "Что уже сделано и что дальше — если что-то из этого важно вам, откройте issue.",
-    "r0": "v1.0–v1.10: живые таблицы, дерево правил, панель аварий, мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT, автообновление, нативный настольный UI",
+    "r0": "v1.0–v1.13: живые таблицы, дерево правил, панель аварий, мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT, автообновление, нативный настольный UI, сырой монитор, сканер шины, биты на схеме, устройства + error simulator",
     "r1b": "Экспорт истории аварий с фильтрами",
     "r2": "Графики трендов по вычисляемым тэгам",
     "r3": "Больше виджетов мимики и расписания архивирования",

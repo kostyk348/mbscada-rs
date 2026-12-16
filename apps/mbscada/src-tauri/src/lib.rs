@@ -121,6 +121,8 @@ impl Default for ArchiveCfg {
 struct AppState {
     cfg: Mutex<Cfg>,
     engine: Mutex<Option<Engine>>,
+    /// Накопительная история «Сырого монитора» (отзыв v1.13.1).
+    mon: Mutex<MonHist>,
 }
 
 // ------------------------------------------------------------------ slave --
@@ -510,57 +512,6 @@ fn addr_from_text(t: &str) -> Option<u16> {
     digits.parse().ok()
 }
 
-/// Сырой монитор: всё, что летает по портам — журнал обмена мастера (движок)
-/// и кадры slave-симулятора, новые первыми, с адресом регистра для фильтра.
-#[tauri::command]
-fn raw_monitor(state: State<AppState>, slave: State<SlaveState>) -> Vec<RawMonDto> {
-    let mut out: Vec<RawMonDto> = Vec::new();
-    {
-        let g = state.engine.lock().unwrap();
-        if let Some(e) = g.as_ref() {
-            let snap = e.snapshot();
-            let ts = snap.ts_ms.min(u64::MAX as u128) as u64;
-            for (i, c) in snap.log.iter().take(300).enumerate() {
-                out.push(RawMonDto {
-                    src: "master".into(),
-                    // Один ts на снапшот: убывающий сдвиг сохраняет порядок «новые первыми».
-                    ts_ms: ts.saturating_sub(i as u64),
-                    dir: c.dir.clone(),
-                    func: c.func,
-                    unit: c.unit,
-                    addr: addr_from_text(&c.text),
-                    ok: c.ok,
-                    text: format!("{}: {}", c.conn, c.text),
-                });
-            }
-        }
-    }
-    {
-        let g = slave.run.lock().map_err(|_| "lock".to_string()).ok();
-        if let Some(run) = g.as_deref().and_then(|g| g.as_ref()) {
-            if let Some(log) = run.log.as_ref() {
-                if let Ok(buf) = log.lock() {
-                    for e in buf.iter().take(300) {
-                        out.push(RawMonDto {
-                            src: "slave".into(),
-                            ts_ms: e.ts_ms,
-                            dir: e.dir.to_string(),
-                            func: e.func,
-                            unit: e.unit,
-                            addr: addr_from_text(&e.text),
-                            ok: e.ok,
-                            text: e.text.clone(),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    out.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
-    out.truncate(600);
-    out
-}
-
 /// Stop the slave simulator and release the port.
 #[tauri::command]
 fn slave_stop(slave: State<SlaveState>) -> Result<(), String> {
@@ -729,6 +680,113 @@ fn list_serial_ports() -> Vec<PortInfo> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// История «Сырого монитора»: кольцевой буфер до MON_MAX записей. Журналы
+/// движка и симулятора короткие (500 кадров) и перезаписываются, поэтому
+/// история копится здесь при каждом тике снапшота (отзыв v1.13: история
+/// не сохранялась, а время старых записей «перелистывалось»).
+#[derive(Default)]
+struct MonHist {
+    ring: std::collections::VecDeque<RawMonDto>,
+    seen: std::collections::HashSet<String>,
+    /// Время последней «очистки» (unix ms): записи не новее неё не показываем.
+    cleared_at: u64,
+}
+
+const MON_MAX: usize = 4000;
+
+fn mon_key(d: &RawMonDto) -> String {
+    format!("{}|{}|{}|{:?}|{:?}|{}", d.src, d.ts_ms, d.dir, d.func, d.unit, d.text)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Слить свежие записи журналов (мастер + slave) в накопительную историю.
+fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
+    let mut fresh: Vec<RawMonDto> = Vec::new();
+    {
+        let g = state.engine.lock().unwrap();
+        if let Some(e) = g.as_ref() {
+            let snap = e.snapshot();
+            let now = snap.ts_ms.min(u64::MAX as u128) as u64;
+            for c in snap.log.iter().take(500) {
+                // Стабильное время записи: ts_ms из движка (раньше подставлялся
+                // «плавающий» ts снапшота, отчего время старых строк менялось).
+                let ts = if c.ts_ms > 0 { c.ts_ms } else { now };
+                fresh.push(RawMonDto {
+                    src: "master".into(),
+                    ts_ms: ts,
+                    dir: c.dir.clone(),
+                    func: c.func,
+                    unit: c.unit,
+                    addr: addr_from_text(&c.text),
+                    ok: c.ok,
+                    text: format!("{}: {}", c.conn, c.text),
+                });
+            }
+        }
+    }
+    {
+        let g = slave.run.lock().map_err(|_| "lock".to_string()).ok();
+        if let Some(run) = g.as_deref().and_then(|g| g.as_ref()) {
+            if let Some(log) = run.log.as_ref() {
+                if let Ok(buf) = log.lock() {
+                    for e in buf.iter().take(500) {
+                        fresh.push(RawMonDto {
+                            src: "slave".into(),
+                            ts_ms: e.ts_ms,
+                            dir: e.dir.to_string(),
+                            func: e.func,
+                            unit: e.unit,
+                            addr: addr_from_text(&e.text),
+                            ok: e.ok,
+                            text: e.text.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let mut h = state.mon.lock().unwrap();
+    fresh.sort_by(|a, b| a.ts_ms.cmp(&b.ts_ms));
+    for d in fresh {
+        if d.ts_ms <= h.cleared_at {
+            continue;
+        }
+        if h.seen.insert(mon_key(&d)) {
+            h.ring.push_front(d);
+        }
+    }
+    while h.ring.len() > MON_MAX {
+        if let Some(old) = h.ring.pop_back() {
+            h.seen.remove(&mon_key(&old));
+        }
+    }
+}
+
+/// Сырой монитор: всё, что летало по портам (мастер + slave-симулятор) за время
+/// работы приложения, новые первыми; с адресом регистра для фильтра.
+#[tauri::command]
+fn raw_monitor(state: State<AppState>, slave: State<SlaveState>) -> Vec<RawMonDto> {
+    mon_collect(&state, &slave);
+    let h = state.mon.lock().unwrap();
+    h.ring.iter().cloned().collect()
+}
+
+/// Очистить историю сырого монитора (кнопка «очистить»).
+#[tauri::command]
+fn mon_clear(state: State<AppState>) {
+    if let Ok(mut h) = state.mon.lock() {
+        h.ring.clear();
+        h.seen.clear();
+        h.cleared_at = now_ms();
+    }
 }
 
 /// Найденное устройство при сканировании шины (отзыв v1.13).
@@ -944,7 +1002,10 @@ fn stop(state: State<AppState>) {
 }
 
 #[tauri::command]
-fn snapshot(state: State<AppState>) -> Snapshot {
+fn snapshot(state: State<AppState>, slave: State<SlaveState>) -> Snapshot {
+    // Заодно пополняем историю сырого монитора — идёт при каждом тике UI,
+    // даже когда вкладка монитора не открыта (отзыв v1.13.1).
+    mon_collect(&state, &slave);
     let g = state.engine.lock().unwrap();
     match g.as_ref() {
         Some(e) => e.snapshot(),
@@ -1180,6 +1241,7 @@ pub fn run() {
             slave_status,
             slave_log,
             raw_monitor,
+            mon_clear,
             scan_units,
             slave_read,
             slave_write,

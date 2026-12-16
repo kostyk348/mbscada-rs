@@ -629,22 +629,28 @@
     <div id="scanModal" class="modal" hidden>
       <div class="modal-box scan-box">
         <div class="modal-title" data-i="scan_title">Сканер устройств на шине</div>
-        <div class="form scan-form">
-          <label><span data-i="scan_conn">Соединение</span> <select id="scanConn" class="wide"></select></label>
-          <label><span data-i="scan_from">Slave ID с</span> <input id="scanFrom" type="number" min="1" max="247" value="1" /></label>
-          <label><span data-i="scan_to">по</span> <input id="scanTo" type="number" min="1" max="247" value="32" /></label>
+        <div class="scan-form">
+          <label class="scan-wide"><span data-i="scan_conn">Соединение</span>
+            <select id="scanConn"></select></label>
           <label><span data-i="scan_func">Функция</span>
             <select id="scanFunc">
-              <option value="3">03 Holding</option>
-              <option value="4">04 Input</option>
-              <option value="1">01 Coils</option>
-              <option value="2">02 Discrete</option>
+              <option value="3">03 Read Holding</option>
+              <option value="4">04 Read Input</option>
+              <option value="1">01 Read Coils</option>
+              <option value="2">02 Read Discrete</option>
             </select></label>
-          <label><span data-i="scan_start">Регистр</span> <input id="scanStart" type="number" min="0" max="65535" value="0" /></label>
-          <label><span data-i="scan_qty">Кол-во</span> <input id="scanQty" type="number" min="1" max="125" value="1" /></label>
-          <label><span data-i="scan_timeout">Таймаут, мс</span> <input id="scanTimeout" type="number" min="20" max="5000" value="150" /></label>
+          <label><span data-i="scan_start">Регистр</span>
+            <input id="scanStart" type="number" min="0" max="65535" value="0" /></label>
+          <label><span data-i="scan_from">Slave ID с</span>
+            <input id="scanFrom" type="number" min="1" max="247" value="1" /></label>
+          <label><span data-i="scan_to">по</span>
+            <input id="scanTo" type="number" min="1" max="247" value="32" /></label>
+          <label><span data-i="scan_qty">Кол-во</span>
+            <input id="scanQty" type="number" min="1" max="125" value="1" /></label>
+          <label><span data-i="scan_timeout">Таймаут, мс</span>
+            <input id="scanTimeout" type="number" min="20" max="5000" value="150" /></label>
         </div>
-        <div class="scan-status sub" id="scanStatus" data-i="scan_need_conn">добавьте соединение (COM или TCP) в панели «Соединения»</div>
+        <div class="scan-status" id="scanStatus" data-i="scan_need_conn">добавьте соединение (COM или TCP) в панели «Соединения»</div>
         <div id="scanList" class="scan-list"></div>
         <div class="modal-actions">
           <button id="scanRun" class="primary" data-i="scan_run">Сканировать</button>

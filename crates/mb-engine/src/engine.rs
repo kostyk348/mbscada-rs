@@ -161,6 +161,10 @@ pub struct CommEntry {
     /// Slave/unit ID, к которому относится обмен.
     #[serde(default)]
     pub unit: Option<u8>,
+    /// Время записи (unix ms). `time` имеет точность в секунду и не годится для
+    /// сортировки в «сыром мониторе» (отзыв v1.13: время старых записей «плыло»).
+    #[serde(default)]
+    pub ts_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -975,6 +979,7 @@ fn push_log_f(
             ok,
             func,
             unit,
+            ts_ms: now_ms() as u64,
         });
         while g.log.len() > 500 {
             g.log.pop_back();
