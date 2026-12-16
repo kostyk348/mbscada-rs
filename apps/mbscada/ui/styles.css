@@ -620,3 +620,15 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
 .sl-ut input.u-id { max-width: 70px; }
 /* схема: поле ручного ввода значения */
 .winputbox .winput { width: 96px; text-align: center; font-weight: 600; }
+
+/* ================== v1.14: клавиатура (справка, выбранная строка) ========== */
+.keys-open { margin: 0 0 3px 6px; align-self: center; padding: 4px 9px; font-size: 12px; font-weight: 600; }
+.help-box { width: 540px; max-width: calc(100vw - 32px); }
+.kb-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.kb-list li { display: flex; align-items: baseline; gap: 10px; font-size: 12px; flex-wrap: wrap; }
+.kb-list li > span { color: var(--muted); }
+.kb-list kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: var(--r-sm);
+  background: var(--field-bg); border: 1px solid var(--line-strong); color: var(--text); white-space: nowrap; }
+/* строка, выбранная с клавиатуры (стрелки), — рамка фокуса */
+tr.row.kb-sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+tr.row.kb-sel td { background: var(--accent-dim); }

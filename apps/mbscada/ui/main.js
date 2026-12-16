@@ -346,39 +346,41 @@ function alKey(pollId, addr) { return pollId + ":" + addr; }
 function updateAlarms() {
   if (!snap) return;
   const seen = new Set();
+  let soundOnce = false;
   for (const p of snap.polls) {
     for (const r of p.rows || []) {
-      if (!r.alarm_level || r.alarm_level === "ok") continue;
-      const key = alKey(p.id, r.addr);
-      seen.add(key);
-      let a = AL.active[key];
-      if (!a) {
-        a = (AL.active[key] = {
-          key, pollId: p.id, poll: p.name, addr: r.addr, disp: r.disp_addr,
-          name: r.name, level: r.alarm_level, msg: r.alarm_msg || r.alarm_level,
-          display: r.display, unit: r.unit, quality: r.quality,
-          since: Date.now(), ack: false,
-        });
-        // info-уровень (lo) не звучит — только подсвечивается.
-        if (AL.sound && r.alarm_level !== "lo") beep();
-      } else {
-        a.poll = p.name; a.name = r.name; a.display = r.display;
-        a.msg = r.alarm_msg || r.alarm_level;
-        a.quality = r.quality;
-        // Уровень сменился: чип/цвет обновляем всегда, а повторная тревога
-        // (новый штамп, сброс квитирования, звук) — только на эскалацию.
-        if (a.level !== r.alarm_level) {
-          const escalate = (SEV_RANK[r.alarm_level] ?? 9) < (SEV_RANK[a.level] ?? 9);
-          a.level = r.alarm_level;
-          if (escalate) {
-            a.since = Date.now();
-            a.ack = false;
-            if (AL.sound) beep();
-          }
+      const rowKey = alKey(p.id, r.addr);
+      // Все сработавшие сейчас пороги строки (отзыв v1.14): при значении выше
+      // hihi активны сразу hi и hihi — обе карточки видны в панели справа, а в
+      // таблице мигает только самая важная (r.alarm_level — её выбрал движок).
+      const hits = (Array.isArray(r.alarms) && r.alarms.length)
+        ? r.alarms
+        : (r.alarm_level && r.alarm_level !== "ok"
+          ? [{ level: r.alarm_level, msg: r.alarm_msg || r.alarm_level }] : []);
+      for (const h of hits) {
+        if (!h || !h.level || h.level === "ok") continue;
+        const key = rowKey + ":" + h.level;
+        seen.add(key);
+        let a = AL.active[key];
+        if (!a) {
+          a = (AL.active[key] = {
+            key, rowKey, pollId: p.id, poll: p.name, addr: r.addr, disp: r.disp_addr,
+            name: r.name, level: h.level, msg: h.msg || h.level,
+            display: r.display, unit: r.unit, quality: r.quality,
+            since: Date.now(), ack: false,
+          });
+          // info-уровень (lo) не звучит; звук — один сигнал на тик, даже если
+          // порогов сработало несколько.
+          if (AL.sound && h.level !== "lo") soundOnce = true;
+        } else {
+          a.poll = p.name; a.name = r.name; a.display = r.display;
+          a.msg = h.msg || h.level;
+          a.quality = r.quality;
         }
       }
     }
   }
+  if (soundOnce) beep();
   // Авария пропала — уходит в историю с длительностью.
   for (const key of Object.keys(AL.active)) {
     if (seen.has(key)) continue;
@@ -429,8 +431,15 @@ function renderAlarms() {
         <span class="mono">${esc(a.display)}${a.unit ? " " + esc(a.unit) : ""}</span>${sevChip(a.level)}</div>
       <div class="al-bot"><span class="grow">${esc(a.msg)}${a.quality === "bad" ? ' · <span class="bad">' + esc(t("al_bad_conn")) + "</span>" : ""}</span>
         <span class="sub">${esc(a.poll)} @${esc(a.disp)}</span></div>`;
-    el.title = t("al_jump_hint");
-    el.onclick = () => alarmJump(a.key);
+    el.title = t("al_jump_hint") + " · Enter / Space";
+    el.onclick = () => alarmJump(a.rowKey || a.key);
+    // Карточка аварии управляется с клавиатуры (v1.14): Tab до неё,
+    // Enter — переход к строке, Space — квитировать.
+    el.tabIndex = 0;
+    el.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); alarmJump(a.rowKey || a.key); }
+      else if (e.key === " ") { e.preventDefault(); if (!a.ack) { a.ack = true; renderAlarms(); } }
+    };
     el.appendChild(miniBtn(a.ack ? t("al_acked") : t("al_ack"), (ev) => { ev.stopPropagation(); a.ack = true; renderAlarms(); }));
     act.appendChild(el);
   }
@@ -1186,6 +1195,7 @@ function buildGrid(grid) {
   for (const p of polls) {
     const card = document.createElement("div");
     card.className = "card";
+    card.dataset.poll = String(p.id);
     const head = document.createElement("div");
     head.className = "card-head";
     const cn = cfg.connections.find((c) => c.id === p.conn_id);
@@ -1250,6 +1260,9 @@ function buildGrid(grid) {
       const tr = document.createElement("tr");
       tr.className = "row" + (r.blink ? " blink" : "");
       tr.dataset.key = rowKey;
+      tr.tabIndex = -1;            // фокусируемая строка: навигация стрелками (v1.14)
+      tr._poll = p;
+      tr._row = r;
       const mode = dispModeOf(p.id, r.addr);
       const alarm = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
       const spark = sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
@@ -1305,6 +1318,8 @@ function buildGrid(grid) {
     // localStorage по workstation, как у окна параметров.
     if (FLOATS[p.id]) floatApply(p.id);
   }
+  // Выделение строки (клавиатура) переживает перестройку таблицы.
+  kbReapplySel();
 }
 
 /* ---- Перемещаемые таблицы: порядок (drag) и плавающие окна ---------------- */
@@ -2048,6 +2063,7 @@ function wireForms() {
   bindSlaveLogFilters();
   bindMonitor();
   bindScanner();
+  bindKeyboard();
   renderSlaveUnits();
   fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
@@ -3938,6 +3954,144 @@ function bindScanner() {
   if (r) r.onclick = () => scanRunNow();
   const m = $("scanModal");
   if (m) m.addEventListener("mousedown", (e) => { if (e.target === m) m.hidden = true; });
+}
+
+/* ---- Клавиатура (отзыв v1.14): вкладки, опрос, аварии, строки таблиц ------- */
+// Ctrl+1…4 — вкладки, F5 — старт/стоп опроса, Ctrl+S/O — сохранить/открыть,
+// Ctrl+K — квитировать все аварии, F1 / ? — справка. В вкладке «Таблицы»:
+// ↑ ↓ PgUp PgDn Home End — выбор строки, ← → — соседняя таблица, Enter —
+// запись значения в выбранную строку. Esc закрывает верхнее окно/меню.
+const KB = { sel: null };
+
+function kbModalOpen() {
+  for (const id of ["scanModal", "helpModal", "wmodal", "modal", "trendModal"]) {
+    const m = $(id);
+    if (m && !m.hidden) return true;
+  }
+  return !!document.getElementById("rowMenu");
+}
+
+/** Esc: закрыть верхнее окно/меню. true — что-то закрыли. */
+function kbEsc() {
+  const rm = document.getElementById("rowMenu");
+  if (rm) { rm.remove(); return true; }
+  const scan = $("scanModal"); if (scan && !scan.hidden) { scanClose(); return true; }
+  const help = $("helpModal"); if (help && !help.hidden) { help.hidden = true; return true; }
+  const wm = $("wmodal"); if (wm && !wm.hidden) { const c = $("wmodalCancel"); if (c) c.click(); return true; }
+  const tm = $("trendModal"); if (tm && !tm.hidden) { trendClose(); return true; }
+  const vm = $("modal"); if (vm && !vm.hidden) { const c = $("modalCancel"); if (c) c.click(); return true; }
+  return false;
+}
+
+function helpOpen() {
+  const m = $("helpModal");
+  if (m) m.hidden = false;
+  const c = $("helpClose");
+  if (c && c.focus) c.focus();
+}
+
+function kbGridRows() {
+  return Array.from(document.querySelectorAll("#grid tr[data-key]"));
+}
+
+/** Вернуть класс выделения после перестройки таблицы. */
+function kbReapplySel() {
+  if (!KB.sel) return;
+  const sel = (window.CSS && CSS.escape) ? CSS.escape(KB.sel) : KB.sel;
+  const tr = document.querySelector(`#grid tr[data-key="${sel}"]`);
+  if (tr) tr.classList.add("kb-sel");
+}
+
+function kbSetSel(tr, scroll = true) {
+  if (!tr || !tr.dataset || !tr.dataset.key) return;
+  document.querySelectorAll("#grid tr.kb-sel").forEach((x) => x.classList.remove("kb-sel"));
+  tr.classList.add("kb-sel");
+  KB.sel = tr.dataset.key;
+  if (scroll) {
+    try { tr.scrollIntoView({ block: "nearest" }); } catch { /* ignore */ }
+  }
+}
+
+function kbGridNav(key) {
+  const rows = kbGridRows();
+  if (!rows.length) return false;
+  let cur = rows.findIndex((r) => r.dataset.key === KB.sel);
+  if (cur < 0) cur = 0;
+  const tr = rows[cur];
+  if (key === "Enter") {
+    if (tr._poll && tr._row) writeRow(tr._poll, tr._row);
+    return true;
+  }
+  const card = tr.closest(".card");
+  const cardRows = card ? Array.from(card.querySelectorAll("tr[data-key]")) : rows;
+  const cards = Array.from(document.querySelectorAll("#grid .card"));
+  const ci = cards.indexOf(card);
+  let target = null;
+  if (key === "ArrowDown") target = rows[Math.min(rows.length - 1, cur + 1)];
+  else if (key === "ArrowUp") target = rows[Math.max(0, cur - 1)];
+  else if (key === "PageDown") target = rows[Math.min(rows.length - 1, cur + 10)];
+  else if (key === "PageUp") target = rows[Math.max(0, cur - 10)];
+  else if (key === "Home") target = cardRows[0];
+  else if (key === "End") target = cardRows[cardRows.length - 1];
+  else if (key === "ArrowRight") {
+    const c2 = cards[ci + 1];
+    target = c2 ? c2.querySelector("tr[data-key]") : null;
+  } else if (key === "ArrowLeft") {
+    const c2 = cards[ci - 1];
+    target = c2 ? c2.querySelector("tr[data-key]") : null;
+  } else return false;
+  if (!target) return true; // клавишу всё равно «съели» — на краю таблиц
+  kbSetSel(target);
+  return true;
+}
+
+function kbToggleEngine() {
+  const running = !!(snap && snap.running);
+  const b = running ? $("btnStop") : $("btnStart");
+  if (b) b.click();
+}
+
+function kbGlobal(ev) {
+  const tgt = ev.target || {};
+  const tag = (tgt.tagName || "").toUpperCase();
+  const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tgt.isContentEditable === true;
+  if (ev.key === "Escape") {
+    if (kbEsc()) ev.preventDefault();
+    return;
+  }
+  if (kbModalOpen()) return;
+  if (ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    const k = (ev.key || "").toLowerCase();
+    if (k === "s") { ev.preventDefault(); const b = $("btnSave"); if (b) b.click(); return; }
+    if (k === "o") { ev.preventDefault(); const b = $("btnLoad"); if (b) b.click(); return; }
+    if (k === "k") { ev.preventDefault(); const b = $("btnAckAll"); if (b) b.click(); renderAlarms(); return; }
+    if (["1", "2", "3", "4"].includes(ev.key)) {
+      const v = ["tables", "schema", "slave", "monitor"][Number(ev.key) - 1];
+      const tab = document.querySelector(`.tab[data-view="${v}"]`);
+      if (tab) { ev.preventDefault(); tab.click(); }
+      return;
+    }
+    return;
+  }
+  if (ev.key === "F1" || (ev.key === "?" && !inField)) { ev.preventDefault(); helpOpen(); return; }
+  if (ev.key === "F5") { ev.preventDefault(); kbToggleEngine(); return; }
+  if (inField) return; // в полях — своё поведение (стрелки/Backspace)
+  const tabEl = document.querySelector(".tab.active");
+  const view = tabEl ? tabEl.dataset.view : "tables";
+  if (view === "tables" &&
+      ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter"].includes(ev.key)) {
+    if (kbGridNav(ev.key)) ev.preventDefault();
+  }
+}
+
+function bindKeyboard() {
+  document.addEventListener("keydown", kbGlobal);
+  const bk = $("btnKeys");
+  if (bk) bk.onclick = helpOpen;
+  const hc = $("helpClose");
+  if (hc) hc.onclick = () => { const m = $("helpModal"); if (m) m.hidden = true; };
+  const hm = $("helpModal");
+  if (hm) hm.addEventListener("mousedown", (e) => { if (e.target === hm) hm.hidden = true; });
 }
 
 /* ---- Сырой монитор: всё, что летает по портам (отзыв v1.13) --------------- */

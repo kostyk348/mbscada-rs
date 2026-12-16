@@ -91,6 +91,14 @@ impl Connection {
     }
 }
 
+/// Сработавший порог аварии строки (для панели аварий: hi и hihi могут быть
+/// активны одновременно — отзыв v1.14).
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct AlarmHit {
+    pub level: String,
+    pub msg: String,
+}
+
 /// Hi/HiHi/Lo/LoLo alarm thresholds for a row.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AlarmSpec {

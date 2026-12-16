@@ -124,6 +124,8 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - **Devices on the bus table + error simulator (v1.13)**: each slave device is a row — own ID, own address range `0..N−1`, response delay (ms) and error mode (normal / silent / exception 02); several devices can share one RS-485 line. Errors are injected per device: the master sees a late answer, silence or an exception — exactly what a commissioning engineer needs to check timeouts and retries.
 - **Raw monitor tab (v1.13)**: master and slave-simulator traffic in one feed with filters by function, unit, start register and source; line garbage is shown as hex; "always on top" keeps the tab floating over the others.
 - **Bus scanner (v1.13)**: probe a Slave ID range on any connection (COM / TCP / RTU-over-TCP) with a single read; responders come back with response time and a "+ poll" button.
+- **Keyboard control (v1.14)**: `Ctrl+1…4` tabs, `F5` start/stop polling, `Ctrl+S` / `Ctrl+O` save/open, `Ctrl+K` acknowledge all alarms, `F1` / `?` shortcut help. In the Tables tab `↑ ↓ PgUp PgDn Home End` move the selected row, `← →` jump between tables, `Enter` opens the write modal for the selected row; `Esc` closes any window or menu; alarm cards are reachable with `Tab` (`Enter` — jump to row, `Space` — acknowledge).
+- **All simultaneous alarms in the panel (v1.14)**: when several thresholds of one register are breached at once (e.g. `hi` and `hihi`), the alarm panel lists every one of them as its own card; the table row still blinks and shows only the most important level.
 
 ### 🗺 SCADA mode (mimic diagrams)
 

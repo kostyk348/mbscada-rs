@@ -86,6 +86,11 @@ pub struct RowView {
     pub quality: String, // good | bad | off
     pub alarm_level: String,
     pub alarm_msg: String,
+    /// Все сработавшие сейчас пороги строки (hi и hihi одновременно и т.п.) —
+    /// панель аварий показывает каждую карточкой (отзыв v1.14); `alarm_level`
+    /// по-прежнему самый важный — им мигает строка таблицы.
+    #[serde(default)]
+    pub alarms: Vec<crate::model::AlarmHit>,
     pub fg: Option<String>,
     pub bg: Option<String>,
     pub blink: bool,
@@ -832,12 +837,13 @@ fn level_style(level: &str) -> (Option<String>, Option<String>, bool) {
 }
 
 /// Уровни аварий по уставкам с гистерезисом и выдержкой.
-/// Возвращает addr → (подтверждённый уровень, сообщение). Мутирует гейты.
+/// Возвращает addr → (подтверждённый уровень, сообщение, все сработавшие пороги).
+/// Мутирует гейты.
 fn alarm_levels(
     poll: &Poll,
     regs: &[u16],
     gates: &mut HashMap<(u32, u16), crate::alarm::AlarmGate>,
-) -> HashMap<u16, (String, String)> {
+) -> HashMap<u16, (String, String, Vec<crate::model::AlarmHit>)> {
     let mut out = HashMap::new();
     let values = decode(regs, poll.fmt);
     for (i, addr) in poll.row_addrs().iter().enumerate() {
@@ -855,7 +861,8 @@ fn alarm_levels(
         } else {
             spec.message_for(&confirmed)
         };
-        out.insert(*addr, (confirmed, msg));
+        let hits = spec.active_levels(scaled, &confirmed, spec.hysteresis);
+        out.insert(*addr, (confirmed, msg, hits));
     }
     out
 }
@@ -865,7 +872,7 @@ fn build_rows(
     regs: &[u16],
     rules: &[Rule],
     quality: &str,
-    levels: &HashMap<u16, (String, String)>,
+    levels: &HashMap<u16, (String, String, Vec<crate::model::AlarmHit>)>,
 ) -> Vec<RowView> {
     let step = poll.regs_per_value();
     let values = decode(regs, poll.fmt);
@@ -893,10 +900,10 @@ fn build_rows(
         let scaled =
             value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
 
-        let (mut level, mut msg) = levels
+        let (mut level, mut msg, mut alarms) = levels
             .get(addr)
             .cloned()
-            .unwrap_or_else(|| ("ok".into(), String::new()));
+            .unwrap_or_else(|| ("ok".into(), String::new(), Vec::new()));
 
         let (mut fg, mut bg, mut blink) = level_style(&level);
         let mut name = poll.label_of(*addr);
@@ -934,6 +941,14 @@ fn build_rows(
             }
         }
 
+        // Правило с severity могло поднять/задать уровень без порогов — тогда
+        // добавляем его в список сработавших, чтобы панель аварий его видела.
+        if level != "ok" && !alarms.iter().any(|h| h.level == level) {
+            alarms.insert(0, crate::model::AlarmHit { level: level.clone(), msg: msg.clone() });
+        }
+        if level == "ok" {
+            alarms.clear();
+        }
         out.push(RowView {
             addr: *addr,
             disp_addr: poll.disp_addr(*addr),
@@ -947,6 +962,7 @@ fn build_rows(
             quality: quality.to_string(),
             alarm_level: level,
             alarm_msg: msg,
+            alarms,
             fg,
             bg,
             blink,
