@@ -1268,6 +1268,7 @@ function buildGrid(grid) {
   const cfgById = {};
   cfg.polls.forEach((q) => { cfgById[q.id] = q; });
   for (const p of polls) {
+    const cfgP = cfgById[p.id] || p;
     const card = document.createElement("div");
     card.className = "card";
     card.dataset.poll = String(p.id);
@@ -1328,7 +1329,7 @@ function buildGrid(grid) {
     table.className = "regtable";
     table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_name")}</th><th>${t("th_value")}</th><th>${t("th_trend")}</th><th>${t("th_unit")}</th><th>${t("th_quality")}</th><th>${t("th_alarm")}</th></tr></thead>`;
     const tb = document.createElement("tbody");
-    const rows = (p.rows && p.rows.length) ? p.rows : synthRows(cfgById[p.id] || p);
+    const rows = (p.rows && p.rows.length) ? p.rows : synthRows(cfgP);
     const rec = { stat: head.querySelector(".stat"), rows: new Map(), data: new Map(), cells: new Map() };
     for (const r of rows) {
       const rowKey = p.id + ":" + r.addr;
@@ -1343,7 +1344,7 @@ function buildGrid(grid) {
       // sentinel-строка — не измерение: без спарклайна (mbmap §4.2)
       const spark = r.tag ? "" : sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
       tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td>${esc(r.name)}</td>
-        <td class="mono"><b>${esc(rowDispText(cfgById[p.id] || p, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
+        <td class="mono"><b>${esc(rowDispText(cfgP, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
         <td class="${r.quality}">${r.quality}</td><td>${alarm}</td>`;
       tr.title = t("row_write_hint");
       tr.onclick = () => writeRow(p, r);
