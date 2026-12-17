@@ -17,6 +17,25 @@ and commit dates — nothing is back-filled from memory.
 
 ### Added
 
+- **i18n: испанский и португальский** (этот релиз) — словари `es` и `pt` (pt-BR) в
+  `apps/mbscada/ui/i18n.js` с полным паритетом по ключам к ru/en (~330 ключей);
+  `i18nLang()` принимает es/pt и распознаёт язык браузера; в тулбаре — опции ES/PT.
+  Тест `i18n.test.cjs` (node --test) проверяет паритет ключей и подставляемых
+  плейсхолдеров ({N}, {v}, {s}…) во всех четырёх локалях — включён в job `ui`.
+- **Темы Fluent и Luna XP** (этот релиз) — палитры на тех же CSS-переменных:
+  `html[data-theme="fluent"]` (Windows 11 dark, по умолчанию) и
+  `html[data-theme="luna"]` (Windows XP Luna Blue: тёплые поверхности, квадратные
+  углы, Tahoma, градиент заголовка на тулбаре). Переключатель в тулбаре, выбор
+  хранится в `mbscada.theme` и применяется до первой отрисовки; новая
+  `ui/theme.css`, переменные `--topbar-bg` / `--accent-border` / `--accent-dim-hover`.
+
+### Fixed
+
+- **Релиз v1.16.0 собирался** (98ff8477, PR #55) — `cargo update -p wasm-bindgen`
+  увёл webview2-com/tao/wry на несовместимые версии (E0053 на всех четырёх
+  платформах); лок возвращён к пину v1.15.0 + легитимные изменения
+  (workspace 1.16.0, mb-wasm, wasm-bindgen 0.2.130).
+
 - **mb-wasm: движок в браузере** (f8f9a6fc) — `crates/mb-wasm` собирает логику `mb-engine`
   в `wasm32-unknown-unknown` без нативных транспортов:
   * импорт `.mbp`/`.mbw`/`.mbmap.json`, полный кодек регистров (все порядки байт/слов

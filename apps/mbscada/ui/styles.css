@@ -58,6 +58,8 @@
   --accent-hover: #62ccff;
   --accent-fg: #000000;
   --accent-dim: rgba(76, 194, 255, 0.14);
+  --accent-border: rgba(76, 194, 255, 0.5);
+  --accent-dim-hover: rgba(76, 194, 255, 0.22);
   --ok: #6ccb5f;
   --ok-fill: #0f7b0f;
   --warn: #ffb900;
@@ -66,6 +68,8 @@
   --crit-fill: #c50f1f;
   --info: #4cc2ff;
   --info-fill: #0078d4;
+  /* верхняя панель: тема может дать градиент (Luna XP) */
+  --topbar-bg: var(--layer);
 
   --focus: #99e0ff;
   /* нативная шкала: содержательные контейнеры 5, контролы 4, мелочи 3 */
@@ -95,7 +99,7 @@ td svg.ic, .item svg.ic, .sub svg.ic, .hint svg.ic { vertical-align: -3px; }
 /* ---------------------------------------------------------------- topbar --
    это тулбар приложения, не «шапка сайта»: компактные группы, сепараторы */
 .topbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px;
-  background: var(--layer); border-bottom: 1px solid var(--line); }
+  background: var(--topbar-bg, var(--layer)); border-bottom: 1px solid var(--line); }
 .brand { font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
 .brand span { color: var(--accent); }
 .chips { display: flex; gap: 5px; flex: 1; overflow: hidden; }
@@ -133,9 +137,9 @@ button.danger { color: var(--crit); border-color: rgba(255, 153, 164, 0.4); }
 button.danger:hover { background: rgba(197, 15, 31, 0.18); border-color: var(--crit); }
 button.mini { padding: 1px 6px; font-weight: 400; font-size: 11px; gap: 4px; }
 button.iconbtn { padding: 3px 6px; }
-button.accent { background: var(--accent-dim); border-color: rgba(76, 194, 255, 0.5);
+button.accent { background: var(--accent-dim); border-color: var(--accent-border);
   color: var(--accent); }
-button.accent:hover { background: rgba(76, 194, 255, 0.22); }
+button.accent:hover { background: var(--accent-dim-hover); }
 
 select, input { font: inherit; color: var(--text); }
 /* Тёмный фон по умолчанию: без него WebView2 рисует белый фон под полями,
