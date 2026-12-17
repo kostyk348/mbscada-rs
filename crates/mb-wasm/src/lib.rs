@@ -113,6 +113,13 @@ pub fn parse_response_frame_impl(frame: &[u8]) -> Res<String> {
         Response::MaskWritten { and_mask, or_mask, .. } => {
             json!({"kind": "mask_written", "and_mask": and_mask, "or_mask": or_mask})
         }
+        // идентификация (FC17/FC43) в wasm-движке не запрашивается —
+        // отвечаем структурой «пустой регистр», чтобы match был исчерпывающим
+        Response::ReportSlaveId { data } => json!({"kind": "report_slave_id", "data": data}),
+        Response::DeviceIdentification { objects, .. } => {
+            json!({"kind": "device_identification", "objects": objects
+                .iter().map(|(id, b)| json!({"id": id, "text": String::from_utf8_lossy(b)})).collect::<Vec<_>>()})
+        }
     };
     serde_json::to_string(&json!({"transaction": f.transaction, "unit": f.unit, "func": func}).combine(body))
         .map_err(err_str)

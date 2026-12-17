@@ -19,6 +19,7 @@ fn conn(id: &str, kind: ConnKind, port: u16) -> Connection {
         serial: Default::default(),
         timeout_ms: 500,
         slave: 1,
+        mbmap: None,
     }
 }
 
@@ -56,6 +57,13 @@ fn poll(conn_id: &str) -> Poll {
         alarms,
         source: String::new(),
         row_styles: HashMap::new(),
+        enums: HashMap::new(),
+        sentinels: HashMap::new(),
+        write_min: None,
+        write_max: None,
+        references: HashMap::new(),
+        roles: HashMap::new(),
+        bit_of: HashMap::new(),
     }
 }
 
@@ -564,4 +572,81 @@ fn mqtt_publishes_changes_only() {
     assert_eq!(before, after, "публикация только по изменению: {before} -> {after}");
 
     server.stop();
+}
+
+#[test]
+fn enum_and_sentinel_labels_show_as_tags() {
+    let mut sim = Sim::new(1);
+    sim.holding[0] = 2; // enum → «Starting»
+    sim.holding[1] = 5; // без подписи
+    sim.holding[2] = 0xFFFF; // sentinel → «Unimplemented»
+    let server = serve(sim, "127.0.0.1:0").expect("bind");
+    let mut p = poll("c1");
+    p.qty = 3;
+    p.enums.insert("2".into(), "Starting".into());
+    p.sentinels.insert("65535".into(), "Unimplemented".into());
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![p],
+        vec![],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let snap = eng.snapshot();
+    let rows = &snap.polls[0].rows;
+    // enum-подпись подменяет число в строке (engine → UI tag)
+    assert_eq!(rows[0].tag.as_deref(), Some("Starting"));
+    assert_eq!(rows[1].tag, None, "значение без таблицы — без подписи");
+    // sentinel тоже подписывается (enum при совпадении приоритетнее)
+    assert_eq!(rows[2].tag.as_deref(), Some("Unimplemented"));
+}
+
+#[test]
+fn sentinel_value_does_not_raise_alarms() {
+    let mut sim = Sim::new(1);
+    sim.holding[0] = 0xFFFF; // резервное значение, не измерение
+    sim.holding[1] = 150; // настоящее превышение
+    let server = serve(sim, "127.0.0.1:0").expect("bind");
+    let mut p = poll("c1");
+    p.qty = 2;
+    p.alarms.insert(
+        "1".to_string(),
+        AlarmSpec { hihi: Some(100.0), ..Default::default() },
+    );
+    p.sentinels.insert("65535".into(), "Unimplemented".into());
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![p],
+        vec![],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let snap = eng.snapshot();
+    let rows = &snap.polls[0].rows;
+    assert_eq!(rows[0].alarm_level, "ok", "sentinel не считается превышением");
+    assert_eq!(rows[1].alarm_level, "hihi", "обычное превышение срабатывает");
+}
+
+#[test]
+fn write_limits_reject_out_of_range_values() {
+    let server = serve(seeded(), "127.0.0.1:0").expect("bind");
+    let mut p = poll("c1");
+    p.write_min = Some(5.0);
+    p.write_max = Some(30.0);
+    p.mult = 0.1; // инженерное значение = raw * 0.1
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![p],
+        vec![],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    // 4 * 0.1 = 0.4 — ниже write_min 5: отклонено до отправки
+    let err = eng.write(1, 0, 4).unwrap_err();
+    assert!(err.contains("write_min"), "в ошибке назван предел: {err}");
+    // 65535 * 0.1 = 6553.5 — выше write_max 30
+    let err = eng.write(1, 0, 65535).unwrap_err();
+    assert!(err.contains("write_max"), "в ошибке назван предел: {err}");
+    // 250 * 0.1 = 25.0 — в пределах: уходит на устройство
+    eng.write(1, 0, 250).expect("в пределах write_min/write_max");
+    std::thread::sleep(Duration::from_millis(250));
+    let snap = eng.snapshot();
+    assert_eq!(snap.polls[0].rows[0].value, 250.0, "допустимая запись дошла");
 }

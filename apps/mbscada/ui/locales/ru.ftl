@@ -432,3 +432,18 @@ write-title = Запись { $func } @ { $addr }
     { $name }
     текущее: { $cur }
 wrote = схема: записано @{ $addr } = { $v }
+
+# ── v1.18.0: mbmap §4.1/§4.2/§4.5/§9 — подписи, пределы, проверка карты ──
+checkmap_btn = Проверить карту
+checkmap_hint = сверить карту с устройством: эталоны, модель, прошивка
+checkmap_title = Проверка карты
+checkmap_running = читаю эталоны и идентификацию…
+identify_hint = паспорт устройства (FC17/FC43)
+identify_title = Паспорт устройства
+rep_outcome = итог
+rep_name = регистр
+rep_expected = ожидалось
+rep_got = получено
+rep_empty = карта не содержит проверяемых регистров
+wr_below_min = {v} ниже write_min {min} — запись отклонена
+wr_above_max = {v} выше write_max {max} — запись отклонена

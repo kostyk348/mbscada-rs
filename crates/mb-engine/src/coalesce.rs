@@ -174,6 +174,13 @@ mod tests {
             alarms: HashMap::new(),
             source: String::new(),
             row_styles: HashMap::new(),
+            enums: HashMap::new(),
+            sentinels: HashMap::new(),
+            write_min: None,
+            write_max: None,
+            references: HashMap::new(),
+            roles: HashMap::new(),
+            bit_of: HashMap::new(),
         }
     }
 

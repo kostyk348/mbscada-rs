@@ -50,6 +50,61 @@ fn def_slave() -> u8 {
     1
 }
 
+/// Метаданные карты mbmap, из которой импортировано соединение: модели,
+/// диапазон прошивок и способ читать идентификацию устройства (§4.8) —
+/// для команд «Проверить карту» и «Паспорт устройства» (§9).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MbmapMeta {
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub model: String,
+    /// Все модели/коды, к которым применима карта (§3.2); пусто → [model].
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Границы прошивок (§3.2): версии покомпонентно, граница включительно.
+    #[serde(default)]
+    pub firmware_min: String,
+    #[serde(default)]
+    pub firmware_max: String,
+    /// Идентификация от устройства (FC17 / FC43), если карта её описывает.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identify: Option<IdentifySpec>,
+}
+
+/// Как читать идентификацию устройства (mbmap §4.8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentifySpec {
+    /// 17 — Report Slave ID, 43 — Read Device Identification (MEI 0x0E).
+    pub function: u8,
+    pub fields: Vec<IdentifyField>,
+}
+
+/// Одно поле идентификации (§4.8): имя, роль для сверки с картой и способ
+/// извлечения значения из ответа (offset/type/length — FC17, object — FC43).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentifyField {
+    pub name: String,
+    /// "model" | "firmware" | "serial"; None — просто показать значение.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// FC17: позиция поля в байтах от начала данных ответа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+    /// FC17: "uint8" | "uint16" | "string".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftype: Option<String>,
+    /// FC17: длина строки в байтах (обязательна для "string").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<u32>,
+    /// Таблица перевода числа в подпись (§4.1): raw → подпись.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enum_table: Option<std::collections::BTreeMap<String, String>>,
+    /// FC43: id объекта (0x00 VendorName, 0x01 ProductCode, 0x02 Revision…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<u8>,
+}
+
 /// One transport target (a "connection" in Modbus Poll).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Connection {
@@ -69,6 +124,11 @@ pub struct Connection {
     /// inherits this value.
     #[serde(default = "def_slave")]
     pub slave: u8,
+    /// Карта mbmap, из которой импортировано соединение (§9): модели/прошивки
+    /// и identify для «Проверить карту»/«Паспорт устройства». None —
+    /// соединение не из карты. Не сериализуется, когда её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mbmap: Option<MbmapMeta>,
 }
 
 impl Connection {
@@ -228,6 +288,30 @@ pub struct Poll {
     /// таблице (отзыв v1.10). Динамика от правил сильнее; пусто → не сериализуем.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub row_styles: HashMap<String, RowStyle>,
+    /// Подписи значений (mbmap §4.1 enum): raw (десятичная строка) → подпись.
+    /// Показывается вместо числа; при записи предлагается список подписей.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub enums: HashMap<String, String>,
+    /// Резервные значения (mbmap §4.2 sentinel): raw → подпись. Не измерение:
+    /// без тренда, CSV-лога и порогов.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub sentinels: HashMap<String, String>,
+    /// Пределы записи в инженерных единицах (mbmap §4.5 write_min/write_max).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_max: Option<f64>,
+    /// Эталонные значения (mbmap §4.6): адрес (десятичная строка) → ожидаемый
+    /// raw. Сверяется командой «Проверить карту».
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub references: HashMap<String, String>,
+    /// Регистры идентификации (mbmap §4.7 role): адрес → model|firmware|serial.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub roles: HashMap<String, String>,
+    /// Позиция бита bool-регистра в слове (адрес → 0-15): подписи битов и
+    /// сравнение enum с битом, а не со словом.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub bit_of: HashMap<String, u8>,
 }
 
 /// Статичный цвет одной строки таблицы.

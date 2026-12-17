@@ -77,6 +77,11 @@ pub struct RowView {
     pub value: f64,
     /// Scaled value (mult/div + offset) the UI shows for numeric formats.
     pub scaled: f64,
+    /// Подпись из enum/sentinel (mbmap §4.1/§4.2), когда raw совпал с ключом:
+    /// показывается вместо числа и не считается измерением (без тренда/CSV).
+    /// None — обычное числовое значение.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// Raw registers this value is built from (1 for 16-bit formats,
     /// 2 for 32-bit, 4 for 64-bit) — the UI uses them for hex/bin views
     /// and for typed (float / 32-bit) writes.
@@ -454,6 +459,33 @@ impl Engine {
             .iter()
             .find(|p| p.id == poll_id)
             .ok_or("no such poll")?;
+        // Пределы записи карты (mbmap §4.5): значение, которое уйдёт на
+        // устройство, в инженерных единицах не должно выходить за write_min /
+        // write_max. Допуск — полшага масштаба (округление при вводе).
+        if poll.write_min.is_some() || poll.write_max.is_some() {
+            let regs: Vec<u16> = if multi { values.clone() } else { vec![value] };
+            if let Some(v0) = crate::format::decode(&regs, poll.fmt).first().copied() {
+                let d = if poll.div == 0.0 { 1.0 } else { poll.div };
+                let eng = v0 * poll.mult / d + poll.offset;
+                let eps = (poll.mult / d).abs() / 2.0;
+                if let Some(min) = poll.write_min {
+                    if eng < min - eps {
+                        return Err(format!(
+                            "значение {eng} ниже write_min {min} {} — отклонено",
+                            poll.unit
+                        ));
+                    }
+                }
+                if let Some(max) = poll.write_max {
+                    if eng > max + eps {
+                        return Err(format!(
+                            "значение {eng} выше write_max {max} {} — отклонено",
+                            poll.unit
+                        ));
+                    }
+                }
+            }
+        }
         let tx = g.cmds.get(&poll.conn_id).ok_or("no connection")?;
         tx.send(Command::Write {
             poll_id,
@@ -837,6 +869,29 @@ fn level_style(level: &str) -> (Option<String>, Option<String>, bool) {
 }
 
 /// Уровни аварий по уставкам с гистерезисом и выдержкой.
+/// Подпись строки из enum (mbmap §4.1) или sentinel (§4.2): enum имеет
+/// приоритет (спека). Для битовых строк (coils и bool-биты слов) сравнивается
+/// значение бита, для целых форматов — точное raw-число (`raw_int`).
+fn enum_tag(poll: &Poll, vregs: &[u16], addr: u16) -> Option<String> {
+    if poll.enums.is_empty() && poll.sentinels.is_empty() {
+        return None;
+    }
+    let key: String = if poll.is_bits() {
+        let bit = poll.bit_of.get(&addr.to_string()).copied();
+        let raw = vregs.first().copied().unwrap_or(0);
+        match bit {
+            Some(b) => ((raw >> b) & 1).to_string(),
+            None => raw.to_string(),
+        }
+    } else {
+        crate::format::raw_int(vregs, poll.fmt)?.to_string()
+    };
+    poll.enums
+        .get(&key)
+        .or_else(|| poll.sentinels.get(&key))
+        .cloned()
+}
+
 /// Возвращает addr → (подтверждённый уровень, сообщение, все сработавшие пороги).
 /// Мутирует гейты.
 fn alarm_levels(
@@ -845,9 +900,20 @@ fn alarm_levels(
     gates: &mut HashMap<(u32, u16), crate::alarm::AlarmGate>,
 ) -> HashMap<u16, (String, String, Vec<crate::model::AlarmHit>)> {
     let mut out = HashMap::new();
+    let step = poll.regs_per_value();
     let values = decode(regs, poll.fmt);
     for (i, addr) in poll.row_addrs().iter().enumerate() {
         let Some(spec) = poll.alarm_of(*addr) else { continue };
+        // sentinel-значение — не измерение (mbmap §4.2): пороги не проверяются
+        if !poll.sentinels.is_empty() {
+            if let Some(sl) = regs.get(i * step..(i + 1) * step) {
+                if let Some(raw) = crate::format::raw_int(sl, poll.fmt) {
+                    if poll.sentinels.contains_key(&raw.to_string()) {
+                        continue;
+                    }
+                }
+            }
+        }
         let value = values.get(i).copied().unwrap_or(0.0);
         let scaled = value * poll.mult / (if poll.div == 0.0 { 1.0 } else { poll.div }) + poll.offset;
         let gate = gates.entry((poll.id, *addr)).or_insert_with(crate::alarm::AlarmGate::new);
@@ -949,13 +1015,14 @@ fn build_rows(
         if level == "ok" {
             alarms.clear();
         }
-        out.push(RowView {
+    out.push(RowView {
             addr: *addr,
             disp_addr: poll.disp_addr(*addr),
             name,
             raw,
             value,
             scaled,
+            tag: enum_tag(poll, &vregs, *addr),
             regs: vregs,
             display: disp,
             unit: poll.unit.clone(),

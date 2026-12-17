@@ -432,3 +432,18 @@ write-title = Write { $func } @ { $addr }
     { $name }
     current: { $cur }
 wrote = mimic: wrote @{ $addr } = { $v }
+
+# ── v1.18.0: mbmap §4.1/§4.2/§4.5/§9 — labels, limits, map check ──
+checkmap_btn = Check map
+checkmap_hint = compare the map with the device: references, model, firmware
+checkmap_title = Map check
+checkmap_running = reading references and identity…
+identify_hint = device passport (FC17/FC43)
+identify_title = Device passport
+rep_outcome = result
+rep_name = register
+rep_expected = expected
+rep_got = got
+rep_empty = the map has no checkable registers
+wr_below_min = {v} is below write_min {min} — write rejected
+wr_above_max = {v} is above write_max {max} — write rejected

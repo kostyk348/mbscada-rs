@@ -432,3 +432,18 @@ write-title = Gravar { $func } @ { $addr }
     { $name }
     atual: { $cur }
 wrote = sinóptico: gravado @{ $addr } = { $v }
+
+# ── v1.18.0: mbmap §4.1/§4.2/§4.5/§9 — rótulos, limites, verificação ──
+checkmap_btn = Verificar mapa
+checkmap_hint = conferir o mapa com o dispositivo: referências, modelo, firmware
+checkmap_title = Verificação do mapa
+checkmap_running = lendo referências e identidade…
+identify_hint = passaporte do dispositivo (FC17/FC43)
+identify_title = Passaporte do dispositivo
+rep_outcome = resultado
+rep_name = registrador
+rep_expected = esperado
+rep_got = obtido
+rep_empty = o mapa não tem registradores verificáveis
+wr_below_min = {v} está abaixo de write_min {min} — escrita rejeitada
+wr_above_max = {v} está acima de write_max {max} — escrita rejeitada

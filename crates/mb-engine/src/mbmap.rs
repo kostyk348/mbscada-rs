@@ -16,16 +16,26 @@
 //!   `string` block names its rows at the part offsets; parts of 32/64-bit
 //!   words are warned about;
 //! * §4.9 `read_alone` / `read_group` limit how registers share a poll;
+//! * §4.1 enums (named tables and inline tables) become poll `enums` — the
+//!   engine shows the label and offers it when writing;
+//! * §4.2 sentinels become poll `sentinels` — label instead of the number, no
+//!   trend/CSV/alarm side effects;
+//! * §4.5 `write_min` / `write_max` go to the poll and are enforced on writes;
+//! * §4.6 `reference` and §4.7 `role` are stored per address for the
+//!   "check map" command (§9);
+//! * §4.8 `identify` (FC17 / FC43) and §3.2 `models` / firmware bounds are
+//!   carried to the import connection (`Connection::mbmap`);
 //! * `max_read_registers` / `max_read_bits` replace the fixed 125/2000 split;
 //! * §3 connection defaults: `protocol`, `port`, `unit_id`, `baudrate`,
 //!   `parity`, `databits`, `stopbits` go to the import connection;
-//! * §4.1 enums and §4.2 sentinels are display-only and ignored for now.
+//! * §4.4 scale_factor registers, string references and register-level
+//!   firmware ranges are skipped and named in the warnings.
 
 use crate::format::Fmt;
 use crate::model::Poll;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Most registers one poll asks for (Modbus limit for FC3/FC4).
 const MAX_REGS: u32 = 125;
@@ -51,6 +61,13 @@ pub struct MbmapPolls {
     /// Named bits of a poll's rows: (index into `polls`, address, bit, name).
     /// A poll index, not an id: the caller renumbers polls on import.
     pub bit_names: Vec<(u32, u32, u8, String)>,
+    /// Модели устройства (§3.2): все имена/коды карты, пусто → [model].
+    pub models: Vec<String>,
+    /// Границы прошивок карты (§3.2), пустые строки = без ограничения.
+    pub firmware_min: String,
+    pub firmware_max: String,
+    /// Идентификация от устройства (§4.8), если описана в карте.
+    pub identify: Option<crate::model::IdentifySpec>,
     pub warnings: Vec<String>,
 }
 
@@ -77,6 +94,16 @@ struct Item {
     parts_labels: Vec<(u32, String)>,
     /// §4.10 bit-field parts of a uint16 word: (bit, name) → named bits.
     parts_bits: Vec<(u8, String)>,
+    /// §4.1 подписи значения: raw (десятичная строка) → подпись. None —
+    /// у регистра нет таблицы; участвует в ключе объединения опросов.
+    enums: Option<BTreeMap<String, String>>,
+    /// §4.5 пределы записи в инженерных единицах (только числовые поля).
+    write_min: Option<f64>,
+    write_max: Option<f64>,
+    /// §4.6 эталонное raw-значение (десятичная строка; bool → 0/1).
+    reference: Option<String>,
+    /// §4.7 роль регистра: model | firmware | serial.
+    role: Option<String>,
     label: String,
 }
 
@@ -194,6 +221,139 @@ fn parse_parts(
     (labels, bits, bad)
 }
 
+/// Целое из ключа таблицы (§2.1): десятичная запись или `0x`-hex.
+fn parse_int_key(k: &str) -> Option<i128> {
+    if let Some(h) = k.strip_prefix("0x").or_else(|| k.strip_prefix("0X")) {
+        i128::from_str_radix(h, 16).ok()
+    } else {
+        k.parse::<i128>().ok()
+    }
+}
+
+/// Таблица перевода (§2.2): ключи — целые, значения — непустые подписи.
+/// Возвращает raw (десятичная строка) → подпись и число отброшенных пар.
+fn parse_table(t: &serde_json::Map<String, Value>) -> (BTreeMap<String, String>, usize) {
+    let mut out = BTreeMap::new();
+    let mut bad = 0;
+    for (k, v) in t {
+        match (parse_int_key(k), v.as_str().filter(|s| !s.is_empty())) {
+            (Some(raw), Some(label)) => {
+                out.insert(raw.to_string(), label.to_string());
+            }
+            _ => bad += 1,
+        }
+    }
+    (out, bad)
+}
+
+fn num_of(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64).filter(|f| f.is_finite())
+}
+
+/// Имя целого типа спецификации для формата отображения — по нему выбирается
+/// таблица sentinel (§4.2 применяется к каждому регистру своего типа).
+fn int_type_of(fmt: Fmt) -> Option<&'static str> {
+    Some(match fmt {
+        Fmt::U16 | Fmt::Hex | Fmt::Bin | Fmt::U16Swapped => "uint16",
+        Fmt::I16 | Fmt::I16Swapped => "int16",
+        Fmt::U32 | Fmt::Hex32 | Fmt::U32Cdab | Fmt::U32Badc | Fmt::U32Dcba => "uint32",
+        Fmt::I32 | Fmt::I32Cdab | Fmt::I32Badc | Fmt::I32Dcba => "int32",
+        Fmt::U64 | Fmt::U64WordSwap | Fmt::U64ByteSwap | Fmt::U64FullSwap => "uint64",
+        Fmt::I64 | Fmt::I64WordSwap | Fmt::I64ByteSwap | Fmt::I64FullSwap => "int64",
+        _ => return None,
+    })
+}
+
+/// Отпечаток таблицы подписей для ключа объединения опросов: регистры с
+/// разными enum не делят один опрос.
+fn enum_fp(e: &Option<BTreeMap<String, String>>) -> String {
+    e.as_ref()
+        .map(|m| m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";"))
+        .unwrap_or_default()
+}
+
+/// §4.8 identify: как читать идентификацию устройства (FC17 или FC43).
+/// Поля без имени/объекта/типа отбрасываются с предупреждением.
+fn parse_identify(
+    v: Option<&Value>,
+    named: &HashMap<String, BTreeMap<String, String>>,
+    warnings: &mut Vec<String>,
+) -> Option<crate::model::IdentifySpec> {
+    let obj = v?.as_object()?;
+    let function = obj.get("function").and_then(Value::as_i64);
+    if function != Some(17) && function != Some(43) {
+        warnings.push("identify: function must be 17 or 43 — ignored".into());
+        return None;
+    }
+    let function = function.unwrap() as u8;
+    let empty = Vec::new();
+    let mut fields = Vec::new();
+    for f in obj.get("fields").and_then(Value::as_array).unwrap_or(&empty) {
+        let Some(fo) = f.as_object() else { continue };
+        let Some(name) = fo.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            warnings.push("identify field without a name — skipped".into());
+            continue;
+        };
+        let role = match fo.get("role").and_then(Value::as_str) {
+            Some(rr @ ("model" | "firmware" | "serial")) => Some(rr.to_string()),
+            Some(_) => {
+                warnings.push(format!("identify «{name}»: unknown role — cleared"));
+                None
+            }
+            None => None,
+        };
+        let enum_table = match fo.get("enum") {
+            Some(Value::Object(t)) => Some(parse_table(t).0),
+            Some(Value::String(n)) => named.get(n).cloned(),
+            _ => None,
+        };
+        if function == 17 {
+            let ftype = fo.get("type").and_then(Value::as_str).unwrap_or("uint8").to_string();
+            if !matches!(ftype.as_str(), "uint8" | "uint16" | "string") {
+                warnings.push(format!(
+                    "identify «{name}»: FC17 type must be uint8/uint16/string — skipped"
+                ));
+                continue;
+            }
+            let length = fo.get("length").and_then(Value::as_u64).map(|x| x as u32);
+            if ftype == "string" && length.is_none() {
+                warnings.push(format!("identify «{name}»: string without length — skipped"));
+                continue;
+            }
+            fields.push(crate::model::IdentifyField {
+                name: name.to_string(),
+                role,
+                offset: fo.get("offset").and_then(Value::as_u64).map(|x| x as u32),
+                ftype: Some(ftype),
+                length,
+                enum_table,
+                object: None,
+            });
+        } else {
+            let Some(object) = fo.get("object").and_then(Value::as_u64).map(|x| x as u8) else {
+                warnings.push(format!(
+                    "identify «{name}»: FC43 field without an object — skipped"
+                ));
+                continue;
+            };
+            fields.push(crate::model::IdentifyField {
+                name: name.to_string(),
+                role,
+                offset: None,
+                ftype: None,
+                length: None,
+                enum_table,
+                object: Some(object),
+            });
+        }
+    }
+    if fields.is_empty() {
+        None
+    } else {
+        Some(crate::model::IdentifySpec { function, fields })
+    }
+}
+
 /// Read an mbmap v2 document into polls bound to `conn_id`.
 ///
 /// `first_poll_id` numbers the polls it creates, in order.
@@ -242,6 +402,57 @@ pub fn polls_from_mbmap(
     let mut warnings = Vec::new();
     let mut skipped: HashMap<&'static str, Vec<String>> = HashMap::new();
     let mut items: Vec<Item> = Vec::new();
+
+    // §4.1 именованные таблицы и §4.2 sentinel-значения (по типам)
+    let mut named: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+    if let Some(en) = root.get("enums").and_then(Value::as_object) {
+        for (name, t) in en {
+            if let Some(tbl) = t.as_object() {
+                let (m, bad) = parse_table(tbl);
+                if bad > 0 {
+                    warnings.push(format!("enum «{name}»: {bad} bad entries ignored"));
+                }
+                if !m.is_empty() {
+                    named.insert(name.clone(), m);
+                }
+            }
+        }
+    }
+    let mut sentinels_by_type: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+    if let Some(ss) = root.get("sentinels").and_then(Value::as_object) {
+        for (ty, t) in ss {
+            let valid = matches!(
+                ty.as_str(),
+                "int16" | "uint16" | "int32" | "uint32" | "int64" | "uint64"
+            );
+            if let (Some(tbl), true) = (t.as_object(), valid) {
+                let (m, bad) = parse_table(tbl);
+                if bad > 0 {
+                    warnings.push(format!("sentinels {ty}: {bad} bad entries ignored"));
+                }
+                if !m.is_empty() {
+                    sentinels_by_type.insert(ty.clone(), m);
+                }
+            }
+        }
+    }
+
+    // §3.2 модели и границы прошивок; §4.8 identify
+    let models: Vec<String> = match root.get("models").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        None => {
+            let m = text_of("model");
+            if m.is_empty() {
+                Vec::new()
+            } else {
+                vec![m]
+            }
+        }
+    };
+    let firmware_min = text_of("firmware_min");
+    let firmware_max = text_of("firmware_max");
+    let identify = parse_identify(root.get("identify"), &named, &mut warnings);
+
     let slave = root
         .get("unit_id")
         .and_then(Value::as_u64)
@@ -315,6 +526,74 @@ pub fn polls_from_mbmap(
             _ => (Vec::new(), Vec::new()),
         };
 
+        // §4.1 enum: встроенная таблица или ссылка на именованную; на
+        // bool-регистрах с битом подписи уже показывает bitstrip
+        let mut enums: Option<BTreeMap<String, String>> = match r.get("enum") {
+            Some(Value::Object(t)) => {
+                let (m, bad) = parse_table(t);
+                if bad > 0 {
+                    skip("enum table with bad entries");
+                }
+                if m.is_empty() {
+                    None
+                } else {
+                    Some(m)
+                }
+            }
+            Some(Value::String(n)) => match named.get(n) {
+                Some(m) => Some(m.clone()),
+                None => {
+                    skip("unknown enum name");
+                    None
+                }
+            },
+            _ => None,
+        };
+        if bit_at.is_some() {
+            enums = None;
+        }
+
+        // §4.5 пределы записи: только числовые не-битовые регистры,
+        // доступные на запись (access по умолчанию "R")
+        let access = r.get("access").and_then(Value::as_str).unwrap_or("R");
+        let (write_min, write_max) = if access == "R" || bit_at.is_some() || type_name == "bool" || type_name == "string"
+        {
+            (None, None)
+        } else {
+            (num_of(r.get("write_min")), num_of(r.get("write_max")))
+        };
+
+        // §4.6 эталонное raw-значение (bool → 0/1); строки и плавающие не
+        // сравниваются
+        let mut reference: Option<String> = match r.get("reference") {
+            Some(Value::Bool(b)) => Some(if *b { "1".into() } else { "0".into() }),
+            Some(Value::String(s)) => parse_int_key(s).map(|v| v.to_string()),
+            Some(Value::Number(n)) => n.as_i64().map(|v| v.to_string()),
+            _ => None,
+        };
+        if r.get("reference").is_some() && (type_name == "string" || type_name == "float32" || type_name == "float64") {
+            reference = None;
+            skip("reference of a string/float register");
+        }
+        if reference.is_some() && access == "W" {
+            reference = None; // эталон на «только запись» не прочитать (§4.6)
+        }
+
+        // §4.7 роль регистра
+        let role = match r.get("role").and_then(Value::as_str) {
+            Some(rr @ ("model" | "firmware" | "serial")) if access != "W" => Some(rr.to_string()),
+            Some(rr @ ("model" | "firmware" | "serial")) => {
+                skip("role on a write-only register");
+                let _ = rr;
+                None
+            }
+            Some(_) => {
+                skip("unknown role");
+                None
+            }
+            None => None,
+        };
+
         let (fmt, qty) = if func <= 2 {
             (Fmt::U16, 1)
         } else if bit_at.is_some() {
@@ -378,6 +657,11 @@ pub fn polls_from_mbmap(
             bit_at,
             parts_labels,
             parts_bits,
+            enums,
+            write_min,
+            write_max,
+            reference,
+            role,
             label: name,
         });
     }
@@ -393,7 +677,7 @@ pub fn polls_from_mbmap(
     };
     let mut polls: Vec<Poll> = Vec::new();
     let mut bit_names: Vec<(u32, u32, u8, String)> = Vec::new();
-    let mut keys: Vec<(u8, Fmt, u64, u64, String, String)> = Vec::new();
+    let mut keys: Vec<(u8, Fmt, u64, u64, String, String, String)> = Vec::new();
     let mut open: Option<(usize, u32)> = None; // (index in polls, next address)
     let mut open_alone = false; // the open poll is a read_alone register
     for it in &items {
@@ -404,6 +688,7 @@ pub fn polls_from_mbmap(
             it.offset.to_bits(),
             it.unit.clone(),
             it.rgroup.clone(),
+            enum_fp(&it.enums),
         );
         let limit = if it.func <= 2 { max_bits } else { max_regs };
         let joins = match open {
@@ -439,6 +724,18 @@ pub fn polls_from_mbmap(
             for (b, pname) in &it.parts_bits {
                 bit_names.push((idx as u32, it.addr, *b, pname.clone()));
             }
+            if let Some(rf) = &it.reference {
+                polls[idx]
+                    .references
+                    .entry(it.addr.to_string())
+                    .or_insert_with(|| rf.clone());
+            }
+            if let Some(rl) = &it.role {
+                polls[idx]
+                    .roles
+                    .entry(it.addr.to_string())
+                    .or_insert_with(|| rl.clone());
+            }
             open = Some((idx, it.addr + it.qty));
             open_alone = it.alone;
             continue;
@@ -454,6 +751,14 @@ pub fn polls_from_mbmap(
             labels
                 .entry((it.addr + off).to_string())
                 .or_insert_with(|| pname.clone());
+        }
+        let mut references = HashMap::new();
+        let mut roles = HashMap::new();
+        if let Some(rf) = &it.reference {
+            references.insert(it.addr.to_string(), rf.clone());
+        }
+        if let Some(rl) = &it.role {
+            roles.insert(it.addr.to_string(), rl.clone());
         }
         let name = if it.group.is_empty() {
             format!("{title} {}", it.addr)
@@ -482,6 +787,22 @@ pub fn polls_from_mbmap(
             alarms: HashMap::new(),
             source: String::new(),
             row_styles: HashMap::new(),
+            enums: it.enums.clone().map(|m| m.into_iter().collect()).unwrap_or_default(),
+            // sentinel-таблица своего целого типа; битовые опросы (coils и
+            // одно-битовые поля) — не числовые значения, им она не нужна
+            sentinels: (if it.func > 2 && it.bit_at.is_none() {
+                int_type_of(it.fmt).and_then(|t| sentinels_by_type.get(t))
+            } else {
+                None
+            })
+            .cloned()
+            .map(|m| m.into_iter().collect())
+            .unwrap_or_default(),
+            write_min: it.write_min,
+            write_max: it.write_max,
+            references,
+            roles,
+            bit_of: HashMap::new(),
         });
         for (b, pname) in &it.parts_bits {
             bit_names.push((idx as u32, it.addr, *b, pname.clone()));
@@ -533,6 +854,10 @@ pub fn polls_from_mbmap(
         },
         polls,
         bit_names,
+        models,
+        firmware_min,
+        firmware_max,
+        identify,
         warnings,
     })
 }
@@ -773,5 +1098,145 @@ mod tests {
         .unwrap();
         assert_eq!(m.protocol, "tcp+rtu");
         assert_eq!((m.baud, m.parity.as_str(), m.data_bits, m.stop_bits), (9600, "E", 8, 1));
+    }
+
+    #[test]
+    fn enums_become_poll_labels_and_split_merges() {
+        let doc = r#"{"mbmap":2,
+            "enums":{"run_state":{"0":"Stopped","1":"Idle","0x2":"Starting"}},
+            "registers":[
+                {"name":"Pump1","area":"holding","address":100,"type":"uint16","enum":"run_state"},
+                {"name":"Pump2","area":"holding","address":101,"type":"uint16","enum":"run_state"},
+                {"name":"Cmd","area":"holding","address":102,"type":"uint16","enum":{"0":"None","1":"Reset"}},
+                {"name":"Plain","area":"holding","address":103,"type":"uint16"},
+                {"name":"BadRef","area":"holding","address":104,"type":"uint16","enum":"no_such_table"}
+            ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        // пара на именованной таблице сливается в один опрос; встроенная
+        // таблица и регистры без подписей — отдельные опросы
+        assert_eq!(m.polls.len(), 3);
+        let st = &m.polls[0];
+        assert_eq!((st.start, st.qty), (100, 2));
+        assert_eq!(st.enums.get("0").map(String::as_str), Some("Stopped"));
+        // hex-ключи канонизируются в десятичные строки
+        assert_eq!(st.enums.get("2").map(String::as_str), Some("Starting"));
+        assert_eq!(m.polls[1].enums.get("1").map(String::as_str), Some("Reset"));
+        assert!(m.polls[2].enums.is_empty());
+        let all = m.warnings.join("\n");
+        assert!(all.contains("unknown enum name): BadRef"));
+    }
+
+    #[test]
+    fn sentinels_follow_the_register_type() {
+        let doc = r#"{"mbmap":2,
+            "sentinels":{"uint16":{"0xFFFF":"Unimplemented"},"int16":{"0x7FFF":"Over range"}},
+            "registers":[
+                {"name":"V","area":"holding","address":0,"type":"uint16"},
+                {"name":"S","area":"holding","address":1,"type":"int16"},
+                {"name":"F","area":"holding","address":2,"type":"float32"},
+                {"name":"C","area":"coil","address":0,"type":"bool"}
+            ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        // порядок опросов: по функции и адресу — coil, uint16, int16, float32
+        assert_eq!(
+            m.polls[1].sentinels.get("65535").map(String::as_str),
+            Some("Unimplemented")
+        );
+        assert_eq!(
+            m.polls[2].sentinels.get("32767").map(String::as_str),
+            Some("Over range")
+        );
+        assert!(m.polls[3].sentinels.is_empty());
+        assert!(m.polls[0].sentinels.is_empty());
+    }
+
+    #[test]
+    fn write_limits_only_for_writable_numeric() {
+        let doc = r#"{"mbmap":2,"registers":[
+            {"name":"Set","area":"holding","address":0,"type":"uint16","scale":0.1,"access":"RW","write_min":5,"write_max":30},
+            {"name":"Ro","area":"holding","address":1,"type":"uint16","write_min":1},
+            {"name":"B","area":"coil","address":0,"type":"bool","write_min":1,"write_max":0},
+            {"name":"Bad","area":"holding","address":2,"type":"uint16","write_min":"oops"}
+        ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let set = m.polls.iter().find(|p| p.start == 0 && p.func == 3).unwrap();
+        assert_eq!((set.write_min, set.write_max), (Some(5.0), Some(30.0)));
+        // access по умолчанию "R": пределы бессмысленны и не переносятся
+        let ro = m.polls.iter().find(|p| p.start == 1).unwrap();
+        assert_eq!(ro.write_min, None);
+        // bool и мусорное значение — тоже без пределов
+        assert!(m.polls.iter().all(|p| p.write_min.is_none() || p.start == 0));
+        assert!(m.polls.iter().all(|p| p.write_max.is_none() || p.start == 0));
+    }
+
+    #[test]
+    fn references_and_roles_stored_per_address() {
+        let doc = r#"{"mbmap":2,"registers":[
+            {"name":"Manuf","area":"holding","address":768,"type":"uint16","reference":"0x016A"},
+            {"name":"Model","area":"holding","address":769,"type":"uint16","role":"model","enum":{"0x016A":"EM-100"}},
+            {"name":"Fw","area":"holding","address":770,"type":"string","length":4,"role":"firmware"},
+            {"name":"Ser","area":"holding","address":774,"type":"uint32","role":"serial"},
+            {"name":"WoRole","area":"coil","address":5,"type":"bool","role":"model","access":"W"}
+        ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let manuf = m.polls.iter().find(|p| p.start == 768).unwrap();
+        assert_eq!(manuf.references.get("768").map(String::as_str), Some("362"));
+        let model = m.polls.iter().find(|p| p.start == 769).unwrap();
+        assert_eq!(model.roles.get("769").map(String::as_str), Some("model"));
+        assert_eq!(model.enums.get("362").map(String::as_str), Some("EM-100"));
+        let ser = m.polls.iter().find(|p| p.start == 774).unwrap();
+        assert_eq!(ser.roles.get("774").map(String::as_str), Some("serial"));
+        assert!(m.polls.iter().any(|p| p.roles.get("770").map(String::as_str) == Some("firmware")));
+        let all = m.warnings.join("\n");
+        assert!(all.contains("role on a write-only register): WoRole"));
+    }
+
+    #[test]
+    fn identify_parsed_for_fc17_and_fc43() {
+        let doc = r#"{"mbmap":2,
+            "enums":{"type_codes":{"0x41":"DMG610","0x57":"DMG620"}},
+            "identify":{"function":17,"fields":[
+                {"name":"Type","offset":0,"type":"uint8","role":"model","enum":"type_codes"},
+                {"name":"Rev","offset":1,"type":"uint8","role":"firmware"},
+                {"name":"NoLen","offset":2,"type":"string"},
+                {"name":"BadType","offset":3,"type":"float32"}
+            ]},
+            "registers":[{"name":"V","area":"holding","address":0,"type":"uint16"}]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let id = m.identify.unwrap();
+        assert_eq!(id.function, 17);
+        assert_eq!(id.fields.len(), 2);
+        assert_eq!(id.fields[0].name, "Type");
+        assert_eq!(id.fields[0].role.as_deref(), Some("model"));
+        assert_eq!(
+            id.fields[0]
+                .enum_table
+                .as_ref()
+                .unwrap()
+                .get("65")
+                .map(String::as_str),
+            Some("DMG610")
+        );
+        // FC43: поля по объектам
+        let doc = r#"{"mbmap":2,
+            "identify":{"function":43,"fields":[
+                {"name":"Vendor","object":0},
+                {"name":"Product","object":1,"role":"model"},
+                {"name":"NoObj","role":"serial"}
+            ]},
+            "registers":[{"name":"V","area":"holding","address":0,"type":"uint16"}]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let id = m.identify.unwrap();
+        assert_eq!(id.function, 43);
+        assert_eq!(id.fields.len(), 2);
+        assert_eq!(id.fields[1].object, Some(1));
+        assert!(m.warnings.join("\n").contains("FC43 field without an object"));
+        // §3.2: models и границы прошивок
+        let doc = r#"{"mbmap":2,"model":"PM5100 series","models":["PM5110","PM5310"],
+            "firmware_min":"1","firmware_max":"2",
+            "registers":[{"name":"V","area":"holding","address":0,"type":"uint16"}]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        assert_eq!(m.models, vec!["PM5110", "PM5310"]);
+        assert_eq!((m.firmware_min.as_str(), m.firmware_max.as_str()), ("1", "2"));
     }
 }
