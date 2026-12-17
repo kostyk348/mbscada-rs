@@ -42,13 +42,14 @@ pub fn expand(paths: Vec<String>) -> Vec<PathBuf> {
                     .flatten()
                     .map(|e| e.path())
                     .filter(|q| {
-                        matches!(
-                            q.extension()
-                                .and_then(|s| s.to_str())
-                                .map(|s| s.to_ascii_lowercase())
-                                .as_deref(),
-                            Some("mbp") | Some("mbw")
-                        )
+                        is_mbmap(q)
+                            || matches!(
+                                q.extension()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.to_ascii_lowercase())
+                                    .as_deref(),
+                                Some("mbp") | Some("mbw")
+                            )
                     })
                     .collect();
                 v.sort();
@@ -59,6 +60,16 @@ pub fn expand(paths: Vec<String>) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// An mbmap register map: `*.mbmap.json` (or `*.mbmap`).
+fn is_mbmap(p: &Path) -> bool {
+    let name = p
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    name.ends_with(".mbmap.json") || name.ends_with(".mbmap")
 }
 
 fn ext_of(p: &Path) -> String {
@@ -279,10 +290,45 @@ pub fn import_paths(paths: Vec<String>) -> ImportResult {
         }
     }
 
+    // pass 3: mbmap register maps (one connection each, with the map's unit id and port)
+    for f in &files {
+        if !is_mbmap(f) {
+            continue;
+        }
+        let disp = f.display().to_string();
+        let parsed = std::fs::read_to_string(f)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                let cid = format!("imp{}", cid_seq);
+                crate::mbmap::polls_from_mbmap(&text, &cid, pid).map(|m| (cid, m))
+            });
+        match parsed {
+            Ok((cid, m)) => {
+                cid_seq += 1;
+                let name = if m.model.is_empty() {
+                    f.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("mbmap")
+                        .to_string()
+                } else {
+                    format!("{} {}", m.vendor, m.model).trim().to_string()
+                };
+                connections.push(conn(cid, name, "127.0.0.1".into(), m.port, m.unit_id));
+                let mut report = report_from(&disp, "mbmap", true, m.warnings.join("; "), None);
+                report.rows = m.polls.len();
+                report.slave = m.unit_id;
+                reports.push(report);
+                pid += m.polls.len() as u32;
+                polls.extend(m.polls);
+            }
+            Err(e) => reports.push(report_from(&disp, "mbmap", false, e, None)),
+        }
+    }
+
     // anything else in an explicitly-passed path
     for f in &files {
         let e = ext_of(f);
-        if e != "mbp" && e != "mbw" {
+        if e != "mbp" && e != "mbw" && !is_mbmap(f) {
             reports.push(report_from(
                 &f.display().to_string(),
                 "?",
@@ -424,6 +470,55 @@ mod tests {
         let unit1 = res.polls.iter().find(|p| p.name == "unit1").unwrap();
         assert_eq!(unit3.slave, 3, "file slave must not be rewritten");
         assert_eq!(unit1.slave, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_folder_reads_mbmap_files_next_to_modbus_poll_files() {
+        let dir = std::env::temp_dir().join(format!("mbscada_imp4_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_table(&dir, "t1", 0);
+        std::fs::write(
+            dir.join("dev.mbmap.json"),
+            r#"{"mbmap":2,"vendor":"Acme","model":"T-100","unit_id":5,
+                "registers":[{"name":"Temp","area":"holding","address":0,"type":"int16"},
+                             {"name":"Tag","area":"holding","address":9,"type":"string"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("old.mbmap.json"), r#"{"mbmap":1,"registers":[]}"#).unwrap();
+
+        let res = import_paths(vec![dir.display().to_string()]);
+        let map_poll = res
+            .polls
+            .iter()
+            .find(|p| p.name.starts_with("T-100"))
+            .unwrap();
+        assert_eq!(
+            (map_poll.func, map_poll.start, map_poll.qty, map_poll.slave),
+            (3, 0, 1, 5)
+        );
+        assert!(res.polls.iter().any(|p| p.name == "t1"));
+        let conn = res
+            .connections
+            .iter()
+            .find(|c| c.id == map_poll.conn_id)
+            .unwrap();
+        assert_eq!((conn.name.as_str(), conn.slave), ("Acme T-100", 5));
+        let ok = res
+            .reports
+            .iter()
+            .find(|r| r.kind == "mbmap" && r.ok)
+            .unwrap();
+        assert!(
+            ok.message.contains("Tag"),
+            "the string without length is reported"
+        );
+        assert!(
+            res.reports.iter().any(|r| r.kind == "mbmap" && !r.ok),
+            "version 1 refused"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

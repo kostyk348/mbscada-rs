@@ -1926,7 +1926,7 @@ async function importFiles() {
     const sel = await openDialog({
       title: t("pick_files"),
       multiple: true,
-      filters: [{ name: "Modbus Poll", extensions: ["mbp", "mbw"] }],
+      filters: [{ name: "Modbus Poll / mbmap", extensions: ["mbp", "mbw", "json", "mbmap"] }],
     });
     if (!sel || !sel.length) { footer(t("import_cancelled")); return; }
     await doImport(sel);
@@ -1981,7 +1981,13 @@ async function doImport(paths) {
   const unbound = res.polls.filter((p) => !p.conn_id).length;
   let msg = tfmt("imp_summary", { n: res.reports.length, ok, bad: bad.length, p: res.polls.length });
   if (unbound) msg += tfmt("imp_unbound", { n: unbound });
-  footer(msg, unbound > 0);
+  // mbmap: registers the table cannot show are left out and named in the report.
+  const notes = res.reports.filter((r) => r.ok && r.kind === "mbmap" && r.message);
+  if (notes.length) {
+    msg += tfmt("imp_notes", { n: notes.length });
+    console.warn("mbmap:", notes.map((r) => r.path + ": " + r.message));
+  }
+  footer(msg, unbound > 0 || notes.length > 0);
   if (bad.length) console.warn("не импортировано:", bad);
   console.log("import reports", res.reports);
 }

@@ -197,6 +197,7 @@ so registers, addresses and the journal render identically on every machine.
 ### 🤝 Modbus Poll compatibility
 
 - **Import** of `.mbp` (single window) and `.mbw` (workspace with the window list) — one by one or by folder.
+- **Import of mbmap register maps** (`*.mbmap.json`, version 2 of the open [mbmap](https://github.com/nobrega8/mbmap-library) format): the registers of a device map become polls (neighbouring registers of one area and format share a poll, labels from the names, scale, offset and unit carried over). Bit fields, `scale_factor` registers and byte/word orders the formats cannot show are left out and listed in the console.
 - **Byte-exact round-trip** (`mbp_doc`): the file is segmented (`head` / row records / closing marker) and reassembled **bit-for-bit**; editing an alias touches nothing else. Verified byte-exactly against a private real-file corpus produced by Modbus Poll 10.5 (7 files, RU aliases, UTF‑16 markers); CI runs the same test on a public synthetic corpus.
 - Format, multiplier, address base, aliases and colours carry over into polls; imported polls bind to **your own connections** (host:port match first, else the first one) — no connections are silently pulled from the files. Each connection carries a default **slave ID** that its polls inherit (a poll may still override it).
 

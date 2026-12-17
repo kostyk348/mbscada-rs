@@ -16,6 +16,7 @@ pub mod export;
 pub mod expr;
 pub mod format;
 pub mod import;
+pub mod mbmap;
 pub mod model;
 pub mod rules;
 pub mod transport;
