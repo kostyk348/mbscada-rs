@@ -41,3 +41,43 @@ jobs:
         run: node --test apps/mbscada/ui/bits.test.cjs apps/mbscada/ui/slave-utils.test.cjs
       - name: main.js parses
         run: node --check apps/mbscada/ui/main.js && node --check apps/mbscada/ui/bits.js && node --check apps/mbscada/ui/slave-utils.js
+
+  wasm:
+    # mb-wasm собирается под wasm32: host-тесты уже в `cargo test`, здесь —
+    # сам wasm-билд и смоук-тест в Node (init, декод, mbmap, MBAP).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: wasm-pack
+        run: npm install -g wasm-pack
+      - name: build (no-modules для демо, nodejs для смоука)
+        run: |
+          wasm-pack build crates/mb-wasm --target no-modules --release --out-dir pkg
+          wasm-pack build crates/mb-wasm --target nodejs --release --out-dir pkg-node
+      - name: glue остаётся ES6 (Firefox 52 ESR / Windows XP)
+        run: |
+          ! grep -qE '\?\.' crates/mb-wasm/pkg/mb_wasm.js
+          ! grep -qE '\?\?' crates/mb-wasm/pkg/mb_wasm.js
+          ! grep -q 'import.meta' crates/mb-wasm/pkg/mb_wasm.js
+      - name: smoke-тест в Node
+        run: node -e "
+          const M = require('./crates/mb-wasm/pkg-node/mb_wasm.js');
+          const deg = String.fromCharCode(0xB0);
+          const m = JSON.parse(M.import_mbmap(JSON.stringify({mbmap:2, registers:[
+            {name:'T', area:'holding', address:0, type:'float32', unit: deg + 'C'},
+            {name:'H', area:'holding', address:3, type:'float32', unit:'%'}]}), 'c', 1));
+          if (m.polls.length !== 2 || m.polls[0].unit !== deg + 'C') throw new Error('mbmap degree');
+          if (JSON.parse(M.decode_regs([0x3412], 'i16_swapped'))[0] !== 4660) throw new Error('decode');
+          const req = M.build_read_request(1, 1, 3, 100, 2);
+          if (req[7] !== 3) throw new Error('mbap');
+          if (M.eval_expr('max(1,2) + p1', '{\"p1\": 7}') !== 9) throw new Error('expr');
+          console.log('wasm smoke: OK, версия', M.version());
+        "
