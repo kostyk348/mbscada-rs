@@ -145,7 +145,7 @@ Modbus Poll has no SCADA mode. That is the point of mbSCADA.
 - **Configurable CSV archive**: change-only mode (a row when a value changes) or «all tags by period» mode; the file is stored in the project and automatically resumes on start.
 - **Diagnostics panel**: per connection — TX/RX, errors/timeouts, **reconnects**, last/avg turnaround, time since the last successful exchange, last error; per poll — ok/err counters and its own turnaround.
 
-- **Four UI languages and two themes** (v1.16.0): RU / EN / ES / PT — dictionaries in `ui/i18n.js`, a toolbar switch, browser-language detection, key parity enforced by `ui/i18n.test.cjs`; Fluent (Windows 11 dark) and Luna XP themes ride the same CSS custom properties (warm surfaces, Tahoma, square corners) — the switcher sits next to the language select, persisted in localStorage.
+- **Four UI languages and two themes** (v1.16.0): RU / EN / ES / PT — Project Fluent resources (`ui/locales/*.ftl`, FluentBundle runtime in `ui/vendor/`), a toolbar switch, browser-language detection, key parity enforced by `ui/i18n.test.cjs`; Fluent (Windows 11 dark) and Luna XP themes ride the same CSS custom properties (warm surfaces, Tahoma, square corners) — the switcher sits next to the language select, persisted in localStorage.
 
 ### 🌉 OPC UA server (`mb-opc`, v1.10.0 — pure Rust, no OpenSSL)
 

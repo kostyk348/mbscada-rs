@@ -726,10 +726,10 @@ function renderWatch() {
 function watchJump(pollId, addr) { alarmJump(pollId + ":" + addr); }
 
 // Подстановка {ключей} в словарные строки: tfmt("write_title", {addr: 5, ...})
+// Строки теперь из Project Fluent (locales/*.ftl): tfmt передаёт аргументы
+// плейсхолдерам { $addr } — вывод тот же, что у старого словарного рантайма.
 function tfmt(key, vars) {
-  let s = t(key);
-  for (const k in vars) s = s.split("{" + k + "}").join(String(vars[k]));
-  return s;
+  return t(key, vars);
 }
 
 /* ------------------------------------------------------------ bootstrap -- */
@@ -738,7 +738,7 @@ function tfmt(key, vars) {
 function updBannerShow(info) {
   const b = $("updbanner");
   if (!b) return;
-  $("updtext").textContent = t("upd_available").replace("{v}", info.version);
+  $("updtext").textContent = tfmt("upd_available", { v: info.version });
   b.hidden = false;
 }
 
@@ -765,7 +765,7 @@ async function updCheck(auto) {
     }
   } catch (e) {
     // Сети нет или манифест ещё не выпущен — молчим, если проверка тихая.
-    if (!auto) footer(t("upd_failed").replace("{e}", String(e)), true);
+    if (!auto) footer(tfmt("upd_failed", { e: String(e) }), true);
   }
 }
 
@@ -795,6 +795,8 @@ async function boot() {
       try { localStorage.setItem("mbscada.theme", thSel.value); } catch (e) {}
     };
   }
+  // Fluent-локали (.ftl) грузятся до первой подстановки строк
+  try { await window.i18nLoad(); } catch (e) { console.warn("i18n load:", e); }
   applyLangStatic();
   await refreshPorts();
   wireForms();
@@ -3803,7 +3805,7 @@ async function trendExportCsv() {
     const n = await invoke("archive_export", {
       path, pollId: poll.id, fromMs: now - trendRangeMs(range), toMs: now,
     });
-    footer(t("trend_csv_saved").replace("$N", String(n)));
+    footer(tfmt("trend_csv_saved", { N: String(n) }));
   } catch (e) { footer(String(e), true); }
 }
 
