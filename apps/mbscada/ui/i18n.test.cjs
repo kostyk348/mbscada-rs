@@ -1,106 +1,117 @@
 "use strict";
-// Паритет словарей i18n: все локали обязаны иметь одинаковый набор ключей и
-// одинаковые подставляемые плейсхолдеры ({N}, {v}, {s}…). Литеральные примеры
-// вроде {T1} или p{poll}:{addr} игнорируются — они не подставляются из кода,
-// а печатаются в сообщении как есть.
+// Локализация на Project Fluent: паритет .ftl-файлов по сообщениям и
+// плейсхолдерам + раундтрип форматирования через вендоренный FluentBundle
+// + проверка t()/i18nLoad из i18n.js (fetch замокан на файлы).
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const test = require("node:test");
 const assert = require("node:assert");
 
-const src = fs.readFileSync(path.join(__dirname, "i18n.js"), "utf8");
+const UI = __dirname;
+const FB = (() => {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(UI, "vendor/fluent-bundle.js"), "utf8"), sandbox);
+  return sandbox.FluentBundle;
+})();
 
 const LOCALES = ["ru", "en", "es", "pt"];
-// плейсхолдеры, которые реально подставляет main.js (замены в строках t(...))
-const KNOWN = new Set(["N", "v", "e", "s", "n", "m", "ok", "bad", "p", "path", "cur", "addr", "func", "name"]);
-const PH = /\{([A-Za-z]+)\}|\$N/g;
+const ftl = Object.fromEntries(
+  LOCALES.map((l) => [l, fs.readFileSync(path.join(UI, "locales/" + l + ".ftl"), "utf8")])
+);
+const idsOf = (src) =>
+  [...src.matchAll(/^([a-zA-Z][a-zA-Z0-9-]*)\s*=/gm)].map((m) => m[1]);
 
-// тело объекта со строками, содержащими {…}, сканируем с учётом кавычек
-function blockEnd(openBrace) {
-  let depth = 0, inStr = false, esc = false;
-  for (let i = openBrace; i < src.length; i++) {
-    const ch = src[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') inStr = false;
-    } else {
-      if (ch === '"') inStr = true;
-      else if (ch === "{") depth++;
-      else if (ch === "}") { depth--; if (depth === 0) return i; }
-    }
-  }
-  return -1;
+function bundleOf(lang) {
+  const b = new FB.FluentBundle(lang, { useIsolating: false });
+  const errs = b.addResource(new FB.FluentResource(ftl[lang]));
+  // errs — массив из vm-реалма: deepStrictEqual сравнивает прототипы и
+  // падает на «reference-equal», поэтому проверяем длину
+  assert.strictEqual(errs.length, 0, lang + ": ошибки парса FTL: " + errs.map((e) => e.message).join("; "));
+  return b;
 }
+const bundles = Object.fromEntries(LOCALES.map((l) => [l, bundleOf(l)]));
 
-function dictOf(locale) {
-  const open = src.indexOf(`${locale}: {`);
-  assert.notStrictEqual(open, -1, `словарь ${locale} не найден`);
-  const end = blockEnd(src.indexOf("{", open));
-  assert.notStrictEqual(end, -1, `словарь ${locale} не закрыт`);
-  const body = src.slice(open, end + 1);
-  const out = {};
-  const re = /([A-Za-z0-9_]+):\s*"((?:[^"\\]|\\.)*)"/g;
-  let m;
-  while ((m = re.exec(body)) !== null) out[m[1]] = m[2];
-  assert.ok(Object.keys(out).length > 100, `в ${locale} подозрительно мало ключей`);
-  return out;
+function blockOf(src, id) {
+  // тело сообщения: от начала строки id до следующего сообщения верхнего уровня
+  const m = src.match(new RegExp("^" + id + "\\s*=([\\s\\S]*?)(?=\\n[a-zA-Z][a-zA-Z0-9-]*\\s*=|\\n#|\\n$|$)", "m"));
+  return m ? m[0] : "";
 }
+const phOf = (chunk) =>
+  [...chunk.matchAll(/\{\s*\$([A-Za-z]+)\s*\}/g)].map((m) => m[1]).sort().join(",");
 
-const dicts = Object.fromEntries(LOCALES.map((l) => [l, dictOf(l)]));
-
-const placeholders = (s) =>
-  (s
-    .replace(/p\{[^}]+\}:\{[^}]+\}/g, "") // пример алиаса p{poll}:{addr} — литерал
-    .match(PH) || [])
-    .map((p) => (p === "$N" ? "$N" : p.slice(1, -1)))
-    .filter((k) => k === "$N" || KNOWN.has(k))
-    .sort()
-    .join(",");
-
-test("все четыре локали имеют одинаковый набор ключей", () => {
-  const ruKeys = Object.keys(dicts.ru).sort();
+test("все четыре .ftl содержат одинаковый набор сообщений", () => {
+  const ru = idsOf(ftl.ru).sort();
+  assert.ok(ru.length > 400, "в ru.ftl подозрительно мало сообщений: " + ru.length);
   for (const l of ["en", "es", "pt"]) {
-    assert.deepStrictEqual(
-      Object.keys(dicts[l]).sort(),
-      ruKeys,
-      `локаль ${l}: набор ключей не совпадает с ru`
-    );
+    assert.deepStrictEqual(idsOf(ftl[l]).sort(), ru, `locale ${l}: набор id не совпадает с ru`);
   }
 });
 
-test("плейсхолдеры каждой локали совпадают с ru", () => {
-  for (const key of Object.keys(dicts.ru)) {
-    const want = placeholders(dicts.ru[key]);
+test("плейсхолдеры каждого сообщения совпадают с ru", () => {
+  for (const id of idsOf(ftl.ru)) {
+    const want = phOf(blockOf(ftl.ru, id));
     for (const l of ["en", "es", "pt"]) {
       assert.strictEqual(
-        placeholders(dicts[l][key]),
+        phOf(blockOf(ftl[l], id)),
         want,
-        `${l}.${key}: плейсхолдеры отличаются от ru (${want} vs ${placeholders(dicts[l][key])})`
+        `${l}: ${id} — плейсхолдеры отличаются от ru (${want})`
       );
     }
   }
 });
 
-test("t() работает и переключается (vm, без DOM)", () => {
+test("форматирование: подстановки, литеральные скобки, краевые пробелы", () => {
+  const f = (lang, id, args) => {
+    const m = bundles[lang].getMessage(id);
+    assert.ok(m && m.value, lang + ": нет сообщения " + id);
+    return bundles[lang].formatPattern(m.value, args || {});
+  };
+  assert.strictEqual(
+    f("ru", "imp-summary", { n: "3", ok: "2", bad: "1", p: "5" }),
+    "Импорт: 3 записей — ок 2, ошибок 1; +5 опросов → ваши соединения (из файлов не добавляются)"
+  );
+  assert.strictEqual(
+    f("ru", "write-title", { func: "FC06", addr: 100, name: "Уставка", cur: "42" }),
+    "Запись FC06 @ 100\nУставка\nтекущее: 42"
+  );
+  const hint = f("ru", "calc-hint");
+  assert.ok(hint.includes("{T2 jacket}"), "литерал {T2 jacket} потерян");
+  assert.ok(hint.includes("p{опрос}:{адрес}"), "литерал алиаса потерян");
+  assert.ok(hint.includes("в {} по имени"), "литерал {} потерян");
+  assert.strictEqual(f("ru", "bits-prefill").endsWith("бит "), true, "хвостовой пробел потерян");
+  assert.strictEqual(f("ru", "scan-found", { N: "7" }), "ответили: 7");
+  assert.strictEqual(f("es", "scan-found", { N: "7" }), "respondieron: 7");
+  assert.strictEqual(f("pt", "p-conns"), "Conexões");
+  assert.ok(f("es", "calc-hint").includes("p{poll}:{addr}"));
+});
+
+test("t() и i18nLoad(): fetch замокан, переключение языков работает", async () => {
   const sandbox = {
     window: {},
     navigator: { language: "ru" },
     localStorage: { getItem: () => null, setItem: () => {} },
-    document: { querySelectorAll: () => [], documentElement: { lang: "ru" } },
+    document: { querySelectorAll: () => [], documentElement: {} },
+    FluentBundle: FB, // вендоренный рантайм — глобал для i18n.js
+    fetch: (url) => {
+      const l = String(url).match(/locales\/([a-z]+)\.ftl$/);
+      assert.ok(l, "i18nLoad запросил неожиданный URL: " + url);
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(ftl[l[1]]) });
+    },
+    console,
   };
   vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  vm.runInContext(fs.readFileSync(path.join(UI, "i18n.js"), "utf8"), sandbox);
+  await sandbox.window.i18nLoad();
   const t = sandbox.window.t;
   assert.strictEqual(sandbox.window.i18nLang(), "ru");
   sandbox.window.LANG = "es";
-  assert.strictEqual(t("start"), dicts.es.start);
+  assert.strictEqual(t("p_conns"), "Conexiones");
+  assert.strictEqual(t("scan_found", { N: "7" }), "respondieron: 7");
   sandbox.window.LANG = "pt";
-  assert.strictEqual(t("p_conns"), dicts.pt.p_conns);
-  sandbox.window.LANG = "en";
-  assert.strictEqual(t("tab_schema"), dicts.en.tab_schema);
+  assert.strictEqual(t("tab_schema"), "Sinóptico (SCADA)");
   sandbox.window.LANG = "zz";
-  assert.strictEqual(t("stop"), dicts.ru.stop); // неизвестная локаль → ru
+  assert.strictEqual(t("stop"), "Стоп"); // фолбэк на ru при неизвестной локали
   assert.strictEqual(t("no_such_key"), "no_such_key"); // ключ без перевода → сам ключ
 });
