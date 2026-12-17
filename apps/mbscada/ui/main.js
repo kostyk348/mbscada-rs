@@ -787,6 +787,14 @@ async function boot() {
       render();
     };
   }
+  const thSel = $("themeSel");
+  if (thSel) {
+    thSel.value = document.documentElement.dataset.theme || "fluent";
+    thSel.onchange = () => {
+      document.documentElement.dataset.theme = thSel.value;
+      try { localStorage.setItem("mbscada.theme", thSel.value); } catch (e) {}
+    };
+  }
   applyLangStatic();
   await refreshPorts();
   wireForms();

@@ -1,0 +1,68 @@
+/* mbSCADA themes.
+   Базовая палитра — в styles.css :root (Fluent dark, стиль Windows 11) и
+   она же тема по умолчанию. Тема — это html[data-theme="…"], который
+   переопределяет те же custom properties; больше ничего не меняется.
+   Переключатель — select «Fluent / Luna XP» в тулбаре, выбор хранится в
+   localStorage (mbscada.theme) и применяется до первой отрисовки. */
+
+html[data-theme="fluent"] {
+  /* Fluent dark = :root по умолчанию; объявлен явно для читаемости */
+  --topbar-bg: var(--layer);
+}
+
+/* Luna XP (Windows XP, Luna Blue): тёплые поверхности, квадратные углы,
+   Tahoma, классический синий выделения #316ac5 и градиент заголовка окна
+   на верхней панели. Семантика аварий остаётся «сильные» бейджи с белым
+   текстом (ok-fill / crit-fill / info-fill), как в тёмной теме. */
+html[data-theme="luna"] {
+  --bg: #ece9d8;
+  --layer: #f0ede0;
+  --panel: #f4f1e6;
+  --panel2: #efece0;
+  --head-bg: #e3e0d2;
+  --topbar-bg: linear-gradient(180deg, #0b58c8 0%, #3e8fe0 100%);
+
+  --field-bg: #ffffff;
+  --row-bg: #ffffff;
+  --hover-bg: #e2eaf8;
+  --line: rgba(80, 92, 112, 0.30);
+  --line-strong: rgba(50, 62, 86, 0.50);
+  --row-line: rgba(0, 0, 0, 0.09);
+
+  --text: #1a1a1a;
+  --muted: #4f4d40;
+  --faint: #82806f;
+
+  --accent: #316ac5;
+  --accent-hover: #4282d6;
+  --accent-fg: #ffffff;
+  --accent-dim: rgba(49, 106, 197, 0.14);
+  --accent-border: rgba(49, 106, 197, 0.50);
+  --accent-dim-hover: rgba(49, 106, 197, 0.22);
+
+  --ok: #0f7b0f;
+  --ok-fill: #0f7b0f;
+  --warn: #ffb900;
+  --warn-fg: #241a00;
+  --crit: #c50f1f;
+  --crit-fill: #c50f1f;
+  --info: #0078d4;
+  --info-fill: #0078d4;
+
+  --focus: #7ba7dd;
+
+  /* XP: без скруглений и с Tahoma */
+  --r-lg: 0px;
+  --r-md: 0px;
+  --r-sm: 0px;
+  --sans: Tahoma, "Segoe UI", system-ui, sans-serif;
+}
+
+/* На градиентном тулбаре «страну» бренда и подписи выводим белым */
+html[data-theme="luna"] .topbar { color: #ffffff; }
+html[data-theme="luna"] .topbar .brand span { color: #ffd75e; }
+html[data-theme="luna"] .topbar select,
+html[data-theme="luna"] .topbar button,
+html[data-theme="luna"] .topbar .chip {
+  border-color: rgba(255, 255, 255, 0.45);
+}
