@@ -59,7 +59,7 @@
 
 </details>
 
-## ⬇ Скачать v1.10.0
+## ⬇ Скачать v1.15.0
 
 Готовые установщики под все платформы — тулчейн не нужен.
 Забирайте из [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/latest):
@@ -326,6 +326,11 @@ TCP / RTU / RTU-over-TCP — производственные пути с инт
 
 **Почему Rust?**
 Один exe, без рантайма, безопасный по памяти опросник — и весь движок гоняется headless (`cargo test`).
+
+## 👥 Контрибуторы
+
+- **[nobrega8](https://github.com/nobrega8)** — автор открытого формата карт регистров [mbmap](https://github.com/nobrega8/mbmap-library) и импорта mbmap в mbSCADA ([PR #52](https://github.com/kostyk348/mbscada-rs/pull/52)); v1.15.0 доводит покрытие v2 до полного: порядки байт/слов, битовые поля, `parts`, параметры соединения.
+- **[Konstantin](https://github.com/kostyk348)** — автор и мейнтейнер.
 
 ## 🤝 Контрибьютим
 

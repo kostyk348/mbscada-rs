@@ -29,6 +29,19 @@ pub struct ImportResult {
     pub connections: Vec<Connection>,
     pub polls: Vec<Poll>,
     pub reports: Vec<FileReport>,
+    /// Named bits of word rows (mbmap bit fields and §4.10 parts). `poll` is
+    /// an INDEX into `polls`, not an id: the UI renumbers polls on import.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bit_names: Vec<BitName>,
+}
+
+/// One named bit of one row of one imported poll.
+#[derive(Debug, Clone, Serialize)]
+pub struct BitName {
+    pub poll: u32,
+    pub addr: u32,
+    pub bit: u8,
+    pub name: String,
 }
 
 /// Expand inputs: a directory becomes its `.mbp`/`.mbw` files (sorted).
@@ -169,6 +182,31 @@ fn conn(id: String, name: String, host: String, port: u16, slave: u8) -> Connect
     }
 }
 
+/// A connection from an mbmap file: the device transport picks the framing
+/// ("rtu" → RTU over the TCP port), serial defaults come from the map (§3).
+fn conn_from_map(id: String, name: String, m: &crate::mbmap::MbmapPolls) -> Connection {
+    Connection {
+        id,
+        name,
+        kind: if m.protocol == "rtu" {
+            ConnKind::RtuOverTcp
+        } else {
+            ConnKind::Tcp
+        },
+        host: "127.0.0.1".into(),
+        port: m.port,
+        serial: SerialCfg {
+            port: "COM1".into(),
+            baud: m.baud,
+            data_bits: m.data_bits,
+            parity: m.parity.clone(),
+            stop_bits: m.stop_bits,
+        },
+        timeout_ms: 1000,
+        slave: if m.unit_id == 0 { 1 } else { m.unit_id },
+    }
+}
+
 /// Import `.mbw`/`.mbp` files or folders.
 ///
 /// * each `.mbw` becomes its own connection (its host/port) with its tables;
@@ -179,6 +217,7 @@ pub fn import_paths(paths: Vec<String>) -> ImportResult {
     let mut reports = Vec::new();
     let mut polls = Vec::new();
     let mut connections = Vec::new();
+    let mut bit_names = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut cid_seq = 0u32;
     let mut pid: u32 = 1000;
@@ -313,11 +352,20 @@ pub fn import_paths(paths: Vec<String>) -> ImportResult {
                 } else {
                     format!("{} {}", m.vendor, m.model).trim().to_string()
                 };
-                connections.push(conn(cid, name, "127.0.0.1".into(), m.port, m.unit_id));
+                connections.push(conn_from_map(cid, name, &m));
                 let mut report = report_from(&disp, "mbmap", true, m.warnings.join("; "), None);
                 report.rows = m.polls.len();
                 report.slave = m.unit_id;
                 reports.push(report);
+                let base = polls.len() as u32;
+                for (idx, addr, bit, bname) in &m.bit_names {
+                    bit_names.push(BitName {
+                        poll: base + idx,
+                        addr: *addr,
+                        bit: *bit,
+                        name: bname.clone(),
+                    });
+                }
                 pid += m.polls.len() as u32;
                 polls.extend(m.polls);
             }
@@ -343,6 +391,7 @@ pub fn import_paths(paths: Vec<String>) -> ImportResult {
         connections,
         polls,
         reports,
+        bit_names,
     }
 }
 
@@ -518,6 +567,38 @@ mod tests {
         assert!(
             res.reports.iter().any(|r| r.kind == "mbmap" && !r.ok),
             "version 1 refused"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_mbmap_carries_named_bits_and_serial_defaults() {
+        let dir = std::env::temp_dir().join(format!("mbscada_imp5_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("dev.mbmap.json"),
+            r#"{"mbmap":2,"vendor":"Acme","model":"T-9","protocol":"rtu","baudrate":19200,
+                "stopbits":2,"unit_id":5,"port":1502,
+                "registers":[{"name":"Relay","area":"holding","address":100,"type":"bool","bit":3}]}"#,
+        )
+        .unwrap();
+
+        let res = import_paths(vec![dir.join("dev.mbmap.json").display().to_string()]);
+        assert_eq!(res.polls.len(), 1);
+        assert_eq!(res.bit_names.len(), 1);
+        let bn = &res.bit_names[0];
+        assert_eq!((bn.poll, bn.addr, bn.bit, bn.name.as_str()), (0, 100, 3, "Relay"));
+        let conn = res
+            .connections
+            .iter()
+            .find(|c| c.id == res.polls[0].conn_id)
+            .unwrap();
+        assert!(matches!(conn.kind, ConnKind::RtuOverTcp), "rtu-карта → RTU/TCP");
+        assert_eq!(
+            (conn.serial.baud, conn.serial.parity.as_str(), conn.serial.stop_bits),
+            (19200, "E", 2)
         );
 
         let _ = std::fs::remove_dir_all(&dir);

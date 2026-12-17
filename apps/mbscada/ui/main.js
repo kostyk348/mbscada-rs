@@ -32,7 +32,14 @@ const FUNC = { 1: "01 Coils", 2: "02 Discr", 3: "03 Holding", 4: "04 Input" };
 const FMTL = { u16: "u16", i16: "i16", hex: "hex16", bin: "bin16", ascii16: "ascii16",
   u16_swapped: "u16 swp", u32: "u32", i32: "i32", hex32: "hex32",
   f32_abcd: "f32 ABCD", f32_cdab: "f32 CDAB", f32_badc: "f32 BADC", f32_dcba: "f32 DCBA",
-  u64: "u64", i64: "i64", f64: "f64" };
+  u64: "u64", i64: "i64", f64: "f64",
+  // порядки байт/слов из mbmap (§6 спецификации)
+  i16_swapped: "i16 swp", ascii16_swapped: "ascii16 swp",
+  u32_cdab: "u32 CDAB", u32_badc: "u32 BADC", u32_dcba: "u32 DCBA",
+  i32_cdab: "i32 CDAB", i32_badc: "i32 BADC", i32_dcba: "i32 DCBA",
+  u64_word_swap: "u64 WS", u64_byte_swap: "u64 BS", u64_full_swap: "u64 LE",
+  i64_word_swap: "i64 WS", i64_byte_swap: "i64 BS", i64_full_swap: "i64 LE",
+  f64_word_swap: "f64 WS", f64_byte_swap: "f64 BS", f64_full_swap: "f64 LE" };
 const KINDL = { tcp: "TCP", rtu: "Serial", rtu_over_tcp: "RTU/TCP", ascii: "ASCII", ascii_over_tcp: "ASCII/TCP" };
 
 /* --------------------------------------------------- register formats ---- */
@@ -42,9 +49,11 @@ const KINDL = { tcp: "TCP", rtu: "Serial", rtu_over_tcp: "RTU/TCP", ascii: "ASCI
 const FMT_OPTS = Object.entries(FMTL).map(([v, lab]) => `<option value="${v}">${lab}</option>`).join("");
 
 function fmtRegs(fmt) {
-  if (fmt === "u64" || fmt === "i64" || fmt === "f64") return 4;
-  if (fmt === "u32" || fmt === "i32" || fmt === "hex32") return 2;
-  if (fmt && String(fmt).startsWith("f32")) return 2;
+  const f = String(fmt || "u16");
+  if (f === "u64" || f === "i64" || f === "f64") return 4;
+  if (f.startsWith("u64_") || f.startsWith("i64_") || f.startsWith("f64_")) return 4;
+  if (f === "u32" || f === "i32" || f === "hex32") return 2;
+  if (f.startsWith("u32_") || f.startsWith("i32_") || f.startsWith("f32")) return 2;
   return 1;
 }
 function swap16(x) { return ((x & 0xff) << 8) | ((x >> 8) & 0xff); }
@@ -62,8 +71,15 @@ function regDecode(regs, fmt) {
   switch (f) {
     case "i16": return [(r(0) << 16) >> 16];
     case "u16_swapped": return [swap16(r(0))];
+    case "i16_swapped": return [(swap16(r(0)) << 16) >> 16];
     case "u32": case "hex32": return [w32(r(0), r(1))];
     case "i32": return [(w32(r(0), r(1)) | 0)];
+    case "u32_cdab": return [w32(r(1), r(0))];
+    case "u32_badc": return [w32(swap16(r(0)), swap16(r(1)))];
+    case "u32_dcba": return [w32(swap16(r(1)), swap16(r(0)))];
+    case "i32_cdab": return [(w32(r(1), r(0)) | 0)];
+    case "i32_badc": return [(w32(swap16(r(0)), swap16(r(1))) | 0)];
+    case "i32_dcba": return [(w32(swap16(r(1)), swap16(r(0))) | 0)];
     case "f32_abcd": return [f32FromWords(r(0), r(1))];
     case "f32_cdab": return [f32FromWords(r(1), r(0))];
     case "f32_badc": return [f32FromWords(swap16(r(0)), swap16(r(1)))];
@@ -75,7 +91,23 @@ function regDecode(regs, fmt) {
       const bits = dv.getBigUint64(0);
       return [Number(f === "i64" ? BigInt.asIntN(64, bits) : bits)];
     }
-    default: return [r(0)]; // u16 / hex / bin / ascii16
+    // порядки mbmap §6: byte_order=little меняет байты внутри слов,
+    // word_order=little переворачивает последовательность слов
+    case "u64_word_swap": case "i64_word_swap": case "f64_word_swap":
+    case "u64_byte_swap": case "i64_byte_swap": case "f64_byte_swap":
+    case "u64_full_swap": case "i64_full_swap": case "f64_full_swap": {
+      const ws = f.endsWith("_word_swap") || f.endsWith("_full_swap");
+      const bs = f.endsWith("_byte_swap") || f.endsWith("_full_swap");
+      const in0 = bs ? swap16(r(0)) : r(0), in1 = bs ? swap16(r(1)) : r(1);
+      const in2 = bs ? swap16(r(2)) : r(2), in3 = bs ? swap16(r(3)) : r(3);
+      const s = ws ? [in3, in2, in1, in0] : [in0, in1, in2, in3];
+      const dv = new DataView(new ArrayBuffer(8));
+      dv.setUint16(0, s[0]); dv.setUint16(2, s[1]); dv.setUint16(4, s[2]); dv.setUint16(6, s[3]);
+      if (f.startsWith("f64")) return [dv.getFloat64(0)];
+      const bits = dv.getBigUint64(0);
+      return [Number(f.startsWith("i64") ? BigInt.asIntN(64, bits) : bits)];
+    }
+    default: return [r(0)]; // u16 / hex / bin / ascii16 / ascii16_swapped
   }
 }
 
@@ -85,9 +117,19 @@ function regEncode(value, fmt) {
   switch (f) {
     case "i16": return [(Math.round(Number(value)) << 16) >> 16 & 0xffff];
     case "u16_swapped": return [swap16(Math.round(Number(value)) & 0xffff)];
+    case "i16_swapped": return [swap16((Math.round(Number(value)) << 16) >> 16 & 0xffff)];
     case "u32": return w32(Math.trunc(Number(value)) >>> 0);
     case "i32": return w32(Math.trunc(Number(value)) | 0);
     case "hex32": return w32(Number(value) >>> 0); // Number("0xDEADBEEF") parses
+    case "u32_cdab": case "i32_cdab": case "u32_badc": case "i32_badc":
+    case "u32_dcba": case "i32_dcba": {
+      const bits32 = f.startsWith("i32") ? (Math.trunc(Number(value)) | 0) >>> 0
+                                          : Math.trunc(Number(value)) >>> 0;
+      const hi = bits32 >>> 16, lo = bits32 & 0xffff;
+      if (f.endsWith("cdab")) return [lo, hi];
+      if (f.endsWith("badc")) return [swap16(hi), swap16(lo)];
+      return [swap16(lo), swap16(hi)];
+    }
     case "f32_abcd": case "f32_cdab": case "f32_badc": case "f32_dcba": {
       const dv = new DataView(new ArrayBuffer(4));
       dv.setFloat32(0, Number(value));
@@ -98,19 +140,33 @@ function regEncode(value, fmt) {
       if (f === "f32_badc") return [w(b[1], b[0]), w(b[3], b[2])];
       return [w(b[3], b[2]), w(b[1], b[0])];
     }
-    case "u64": case "i64": case "f64": {
+    case "u64": case "i64": case "f64":
+    case "u64_word_swap": case "i64_word_swap": case "f64_word_swap":
+    case "u64_byte_swap": case "i64_byte_swap": case "f64_byte_swap":
+    case "u64_full_swap": case "i64_full_swap": case "f64_full_swap": {
       const dv = new DataView(new ArrayBuffer(8));
-      if (f === "f64") dv.setFloat64(0, Number(value));
+      if (f.startsWith("f64")) dv.setFloat64(0, Number(value));
       else {
         let x = BigInt(Math.round(Number(value)));
-        if (f === "i64") x = BigInt.asUintN(64, x);
+        if (f.startsWith("i64")) x = BigInt.asUintN(64, x);
         dv.setBigUint64(0, x & 0xFFFFFFFFFFFFFFFFn);
       }
-      return [dv.getUint16(0), dv.getUint16(2), dv.getUint16(4), dv.getUint16(6)];
+      const w = [dv.getUint16(0), dv.getUint16(2), dv.getUint16(4), dv.getUint16(6)];
+      if (f === "u64" || f === "i64" || f === "f64") return w;
+      // перестановки инволютивны: кодирование тем же правилом, что и декодирование
+      const ws = f.endsWith("_word_swap") || f.endsWith("_full_swap");
+      const bs = f.endsWith("_byte_swap") || f.endsWith("_full_swap");
+      if (bs) for (let i = 0; i < 4; i++) w[i] = swap16(w[i]);
+      if (ws) w.reverse();
+      return w;
     }
     case "ascii16": {
       const s = String(value ?? "").padEnd(2).slice(0, 2);
       return [(((s.charCodeAt(0) & 0xff) << 8) | (s.charCodeAt(1) & 0xff))];
+    }
+    case "ascii16_swapped": {
+      const s = String(value ?? "").padEnd(2).slice(0, 2);
+      return [(((s.charCodeAt(1) & 0xff) << 8) | (s.charCodeAt(0) & 0xff))];
     }
     case "hex": case "hex16": return [Number(value) & 0xffff];   // Number("0x1F") parses
     case "bin": case "bin16": return [Number(value) & 0xffff];   // Number("0b101") parses
@@ -1974,6 +2030,12 @@ async function doImport(paths) {
   let nid = cfg.polls.reduce((m, p) => Math.max(m, p.id || 0), 0) + 1;
   res.polls.forEach((p) => { p.id = nid++; });
   cfg.polls.push(...res.polls);
+  // mbmap: именованные биты слов (§4.3 bit-поля, §4.10 parts) приходят
+  // индексом в res.polls — переводим в имена битов уже с финальными id.
+  (res.bit_names || []).forEach((b) => {
+    const p = res.polls[b.poll];
+    if (p) setBitLabel(cfg, p.id, b.addr, b.bit, b.name);
+  });
 
   await apply();
   const ok = res.reports.filter((r) => r.ok).length;
