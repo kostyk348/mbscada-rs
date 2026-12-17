@@ -301,6 +301,7 @@ function csvRowsFor(polls, computed) {
   const t = new Date().toISOString();
   for (const p of polls) {
     for (const r of p.rows || []) {
+      if (r.tag) continue; // sentinel (mbmap §4.2) — не измерение, в CSV не пишем
       const key = p.id + ":" + r.disp_addr;
       const sig = r.display + "\u0001" + r.quality;
       if (!cfg.archive.all_values && CSV.last[key] === sig) continue;
@@ -1081,6 +1082,11 @@ function renderConnList() {
     const el = document.createElement("div");
     el.className = "item" + (editingConn === c ? " editing" : "");
     el.innerHTML = `<span class="grow"><b>${esc(c.name)}</b> <span class="sub">${esc(describe(c))}</span></span>`;
+    // Карта mbmap (§9): сверить карту с устройством и паспорт устройства
+    if (c.mbmap) {
+      el.appendChild(miniBtn("✓", () => checkMapConn(c), t("checkmap_hint")));
+      el.appendChild(miniBtn("ID", () => identifyConn(c), t("identify_hint")));
+    }
     el.appendChild(miniBtn(ICO.edit, () => editConn(c)));
     el.appendChild(miniBtn(ICO.x, () => {
       if (editingConn === c) { endConnEdit(); resetConnForm(); }
@@ -1230,6 +1236,9 @@ function cycleRowDisp(pollId, addr) {
 function rowDispText(cfgP, r, mode) {
   if (mode === "hex") return regBitsText(r.regs, "hex");
   if (mode === "bin") return regBitsText(r.regs, "bin");
+  // Подпись enum/sentinel (mbmap §4.1/§4.2): движок сверил raw с таблицей
+  // и прислал tag — показываем её вместо числа (hex/bin форс-режим уважаем).
+  if (r.tag != null && r.tag !== "") return r.tag;
   if (cfgP && (cfgP.func === 1 || cfgP.func === 2)) return r.display; // ON/OFF
   const s = (r.scaled != null) ? r.scaled : r.value;
   const fmt = cfgP && cfgP.fmt;
@@ -1331,7 +1340,8 @@ function buildGrid(grid) {
       tr._row = r;
       const mode = dispModeOf(p.id, r.addr);
       const alarm = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
-      const spark = sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
+      // sentinel-строка — не измерение: без спарклайна (mbmap §4.2)
+      const spark = r.tag ? "" : sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
       tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td>${esc(r.name)}</td>
         <td class="mono"><b>${esc(rowDispText(cfgById[p.id] || p, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
         <td class="${r.quality}">${r.quality}</td><td>${alarm}</td>`;
@@ -1599,6 +1609,7 @@ function updateGridTick() {
 }
 
 function sparklineSvgOnly(pollId, r) {
+  if (r.tag) return ""; // sentinel (mbmap §4.2) — не измерение, в тренд не пишем
   const key = pushSpark(pollId, r, String(r.scaled != null ? r.scaled : r.raw));
   return sparkLineSvg(SPARK_HIST[key]);
 }
@@ -1899,14 +1910,33 @@ async function writeRow(poll, row) {
     : (fmt === "bin" || fmt === "bin16") ? regBitsText(regs0, "bin")
     : (fmt === "ascii16") ? String.fromCharCode((row.raw >> 8) & 0xff, row.raw & 0xff)
     : String(row.scaled != null ? row.scaled : (row.value != null ? row.value : row.raw));
+  // Подписи enum (mbmap §4.1): 16-битные форматы показывают список
+  // «подпись (raw)» вместо ручного ввода значения.
+  const enums = cfgP.enums || {};
+  const enumKeys = Object.keys(enums);
+  const enumOk = enumKeys.length > 0 && !isBits && is16Fmt(fmt);
   openValueModal(
     tfmt("write_title", { func: FUNC[poll.func] || poll.func, addr: row.disp_addr, name: row.name, cur }) + " [" + (FMTL[fmt] || fmt) + "]",
-    cur,
+    enumOk ? enumCurrentKey(enums, row, fmt) : cur,
     async (val) => {
       try {
+        if (enumOk) {
+          // ключ подписи — raw-значение: для swapped-порядка сворачиваем биты
+          let reg = ((Number(val) % 65536) + 65536) % 65536;
+          if (fmt === "u16_swapped" || fmt === "i16_swapped") {
+            reg = ((reg & 0xff) << 8) | ((reg >> 8) & 0xff);
+          }
+          await invoke("write_value", { pollId: poll.id, addr: row.addr, value: reg });
+          refresh();
+          return;
+        }
         if (isBits) {
           await invoke("write_value", { pollId: poll.id, addr: row.addr, value: Number(val) ? 1 : 0 });
         } else {
+          // Пределы карты write_min/write_max (mbmap §4.5) — проверяем
+          // инженерное значение до конвертации в raw (движок проверит ещё раз).
+          const lim = limitHint(cfgP, val);
+          if (lim) { footer(lim, true); return; }
           // regEncode пакует значение в регистры по fmt (float -> 2 регистра
           // с учётом порядка слов, i16 -> допкод, hex/bin — парсит префиксы).
           const regs = regEncode(val, fmt);
@@ -1915,32 +1945,116 @@ async function writeRow(poll, row) {
         }
         refresh();
       } catch (e) { footer(String(e), true); }
-    }
+    },
+    null,
+    enumOk ? enumKeys
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => ({ v: k, label: `${enums[k]} (${k})` }))
+    : null
   );
 }
 
-function openValueModal(title, value, cb, okLabel) {
-  const m = $("modal"), inp = $("modalInput"), okBtn = $("modalOk");
+function is16Fmt(fmt) {
+  return fmt === "u16" || fmt === "i16" || fmt === "hex" || fmt === "bin"
+    || fmt === "u16_swapped" || fmt === "i16_swapped";
+}
+
+/* Raw-значение строки с учётом порядка байтов формата — по нему ищется
+   ключ enum-таблицы (движок сравнивает так же, см. format::raw_int). */
+function enumRawOf(row, fmt) {
+  const r = row.raw || 0;
+  if (fmt === "u16_swapped" || fmt === "i16_swapped") {
+    return ((r & 0xff) << 8) | ((r >> 8) & 0xff);
+  }
+  return r;
+}
+
+function enumCurrentKey(enums, row, fmt) {
+  if (row.tag) {
+    const hit = Object.keys(enums).find((k) => enums[k] === row.tag);
+    if (hit != null) return hit;
+  }
+  let v = enumRawOf(row, fmt);
+  if ((fmt === "i16" || fmt === "i16_swapped") && v >= 32768) v -= 65536;
+  return String(v);
+}
+
+/* Проверка пределов записи карты (mbmap §4.5): значение вводится в
+   инженерных единицах; hex/bin — это уже raw, их не ограничиваем. */
+function limitHint(cfgP, val) {
+  const min = cfgP.write_min, max = cfgP.write_max;
+  if (min == null && max == null) return null;
+  if (/^0x/i.test(val) || /^0b/i.test(val)) return null;
+  const v = parseFloat(val);
+  if (!Number.isFinite(v)) return null;
+  if (min != null && v < min) return tfmt("wr_below_min", { v, min });
+  if (max != null && v > max) return tfmt("wr_above_max", { v, max });
+  return null;
+}
+
+function openValueModal(title, value, cb, okLabel, options) {
+  const m = $("modal"), inp = $("modalInput"), okBtn = $("modalOk"), sel = $("modalSelect");
   const prevOk = okBtn.textContent;
   if (okLabel) okBtn.textContent = okLabel;
   $("modalTitle").textContent = title;
-  inp.value = value;
+  const useSelect = Array.isArray(options) && options.length > 0;
+  inp.hidden = useSelect;
+  sel.hidden = !useSelect;
+  if (useSelect) {
+    sel.innerHTML = options.map((o) => `<option value="${esc(o.v)}">${esc(o.label)}</option>`).join("");
+    sel.value = String(value);
+  } else {
+    inp.value = value;
+  }
   m.hidden = false;
-  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  const active = useSelect ? sel : inp;
+  setTimeout(() => { active.focus(); if (!useSelect) inp.select(); }, 0);
   const done = (okPressed) => {
     m.hidden = true;
     okBtn.textContent = prevOk;
     okBtn.onclick = null;
     $("modalCancel").onclick = null;
     inp.onkeydown = null;
-    if (okPressed) cb(inp.value);
+    sel.onkeydown = null;
+    if (okPressed) cb(useSelect ? sel.value : inp.value);
   };
   okBtn.onclick = () => done(true);
   $("modalCancel").onclick = () => done(false);
-  inp.onkeydown = (e) => {
+  active.onkeydown = (e) => {
     if (e.key === "Enter") done(true);
     else if (e.key === "Escape") done(false);
   };
+}
+
+/* Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9). */
+function showReport(title, rows) {
+  const m = $("reportModal"), body = $("reportBody");
+  $("reportTitle").textContent = title;
+  const CLS = { match: "ok", info: "info", mismatch: "bad", failed: "bad", unknown: "dim" };
+  body.innerHTML = rows && rows.length
+    ? `<table class="regtable report"><thead><tr><th>${esc(t("rep_outcome"))}</th><th>${esc(t("rep_name"))}</th><th>${esc(t("rep_expected"))}</th><th>${esc(t("rep_got"))}</th></tr></thead><tbody>`
+      + rows.map((r) => `<tr class="${CLS[r.outcome] || "dim"}"><td>${esc(r.outcome)}</td><td>${esc(r.name)} <span class="sub">${esc(r.kind)} · ${esc(r.at)}</span></td><td>${esc(r.expected)}</td><td class="mono">${esc(r.got)}</td></tr>`).join("")
+      + "</tbody></table>"
+    : `<div class="empty">${esc(t("rep_empty"))}</div>`;
+  m.hidden = false;
+}
+
+async function checkMapConn(c) {
+  if (!hasTauri) { footer(t("write_only_app"), true); return; }
+  footer(t("checkmap_running"));
+  try {
+    const polls = cfg.polls.filter((p) => p.conn_id === c.id);
+    const res = await invoke("check_map", { conn: c, polls });
+    showReport(t("checkmap_title") + " — " + c.name, res);
+  } catch (e) { footer(String(e), true); }
+}
+
+async function identifyConn(c) {
+  if (!hasTauri) { footer(t("write_only_app"), true); return; }
+  try {
+    const res = await invoke("identify_device", { conn: c });
+    showReport(t("identify_title") + " — " + c.name, res);
+  } catch (e) { footer(String(e), true); }
 }
 
 async function openDialog(opts) {
@@ -3451,6 +3565,12 @@ function openWidgetModal(w) {
     renderSchema();
   };
   $("wmodalCancel").onclick = () => { $("wmodal").hidden = true; };
+  // Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9)
+  $("reportClose").onclick = () => { $("reportModal").hidden = true; };
+  $("reportModal").onclick = (e) => { if (e.target.id === "reportModal") $("reportModal").hidden = true; };
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$("reportModal").hidden) $("reportModal").hidden = true;
+  });
 }
 
 // Слайдер виджета пишет raw-регистр (диапазон настраивается в виджете).

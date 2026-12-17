@@ -12,6 +12,11 @@ pub const FC_WRITE_MULTIPLE_COILS: u8 = 15;
 pub const FC_WRITE_MULTIPLE_REGISTERS: u8 = 16;
 pub const FC_MASK_WRITE_REGISTER: u8 = 22;
 pub const FC_READ_WRITE_MULTIPLE_REGISTERS: u8 = 23;
+/// Report Slave ID — устройство сообщает свой идентификатор (mbmap §4.8).
+pub const FC_REPORT_SLAVE_ID: u8 = 17;
+/// Encapsulated Interface Transport; MEI type 0x0E = Read Device Identification.
+pub const FC_ENCAPSULATED_TRANSPORT: u8 = 43;
+pub const MEI_READ_DEVICE_ID: u8 = 0x0E;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -58,6 +63,14 @@ pub enum Request {
         write_addr: u16,
         write_values: Vec<u16>,
     },
+    /// FC17: Report Slave ID, запрос без полезной нагрузки.
+    ReportSlaveId,
+    /// FC43/MEI 0x0E: Read Device Identification. `read_code` — 01 basic,
+    /// 02 regular, 03 extended; `object_id` — с какого объекта начать.
+    ReadDeviceIdentification {
+        read_code: u8,
+        object_id: u8,
+    },
 }
 
 impl Request {
@@ -73,6 +86,8 @@ impl Request {
             Request::WriteMultipleRegisters { .. } => FC_WRITE_MULTIPLE_REGISTERS,
             Request::MaskWriteRegister { .. } => FC_MASK_WRITE_REGISTER,
             Request::ReadWriteMultipleRegisters { .. } => FC_READ_WRITE_MULTIPLE_REGISTERS,
+            Request::ReportSlaveId => FC_REPORT_SLAVE_ID,
+            Request::ReadDeviceIdentification { .. } => FC_ENCAPSULATED_TRANSPORT,
         }
     }
 
@@ -134,6 +149,15 @@ impl Request {
                     v.extend(w.to_be_bytes());
                 }
             }
+            Request::ReportSlaveId => {}
+            Request::ReadDeviceIdentification {
+                read_code,
+                object_id,
+            } => {
+                v.push(MEI_READ_DEVICE_ID);
+                v.push(*read_code);
+                v.push(*object_id);
+            }
         }
         v
     }
@@ -159,6 +183,15 @@ pub enum Response {
         addr: u16,
         and_mask: u16,
         or_mask: u16,
+    },
+    /// FC17: байты данных ответа (slave id, индикатор запуска, доп. данные).
+    ReportSlaveId { data: Vec<u8> },
+    /// FC43/MEI 0x0E: объекты идентификации (id → ASCII-байты).
+    DeviceIdentification {
+        conformity: u8,
+        more_follows: bool,
+        next_object: u8,
+        objects: Vec<(u8, Vec<u8>)>,
     },
 }
 
@@ -233,6 +266,47 @@ pub fn decode_response(pdu: &[u8]) -> Result<Response> {
             })?;
             Ok(Response::Registers(bytes_to_regs(bytes)))
         }
+        FC_REPORT_SLAVE_ID => {
+            let bc = *body.first().ok_or(ProtoError::Truncated)? as usize;
+            let data = body.get(1..1 + bc).ok_or(ProtoError::BadLength {
+                expected: 1 + bc,
+                got: body.len(),
+            })?;
+            Ok(Response::ReportSlaveId {
+                data: data.to_vec(),
+            })
+        }
+        FC_ENCAPSULATED_TRANSPORT => {
+            // [MEI type, conformity, more/next, object count, {id, len, bytes}…]
+            if body.first().copied() != Some(MEI_READ_DEVICE_ID) {
+                return Err(ProtoError::BadValue("unknown MEI type".into()));
+            }
+            if body.len() < 4 {
+                return Err(ProtoError::Truncated);
+            }
+            let conformity = body[1];
+            let more_follows = body[2] & 0x80 != 0;
+            let next_object = body[2] & 0x7F;
+            let count = body[3] as usize;
+            let mut objects = Vec::with_capacity(count);
+            let mut o = 4;
+            for _ in 0..count {
+                let id = *body.get(o).ok_or(ProtoError::Truncated)?;
+                let len = *body.get(o + 1).ok_or(ProtoError::Truncated)? as usize;
+                let bytes = body.get(o + 2..o + 2 + len).ok_or(ProtoError::BadLength {
+                    expected: o + 2 + len,
+                    got: body.len(),
+                })?;
+                objects.push((id, bytes.to_vec()));
+                o += 2 + len;
+            }
+            Ok(Response::DeviceIdentification {
+                conformity,
+                more_follows,
+                next_object,
+                objects,
+            })
+        }
         other => Err(ProtoError::UnknownFunction(other)),
     }
 }
@@ -302,6 +376,16 @@ pub fn decode_request(pdu: &[u8]) -> Result<Request> {
                 write_values: vals,
             })
         }
+        FC_REPORT_SLAVE_ID => Ok(Request::ReportSlaveId),
+        FC_ENCAPSULATED_TRANSPORT => {
+            if b.first().copied() != Some(MEI_READ_DEVICE_ID) || b.len() < 3 {
+                return Err(ProtoError::BadValue("unknown MEI type".into()));
+            }
+            Ok(Request::ReadDeviceIdentification {
+                read_code: b[1],
+                object_id: b[2],
+            })
+        }
         other => Err(ProtoError::UnknownFunction(other)),
     }
 }
@@ -341,6 +425,26 @@ pub fn encode_response(func: u8, resp: &Response) -> Vec<u8> {
             v.extend(addr.to_be_bytes());
             v.extend(and_mask.to_be_bytes());
             v.extend(or_mask.to_be_bytes());
+        }
+        Response::ReportSlaveId { data } => {
+            v.push(data.len() as u8);
+            v.extend(data.iter().copied());
+        }
+        Response::DeviceIdentification {
+            conformity,
+            more_follows,
+            next_object,
+            objects,
+        } => {
+            v.push(MEI_READ_DEVICE_ID);
+            v.push(*conformity);
+            v.push(if *more_follows { 0x80 | next_object } else { *next_object });
+            v.push(objects.len() as u8);
+            for (id, bytes) in objects {
+                v.push(*id);
+                v.push(bytes.len() as u8);
+                v.extend(bytes.iter().copied());
+            }
         }
     }
     v
@@ -447,5 +551,95 @@ mod tests {
         let mut back = unpack_bits(&packed);
         back.truncate(bits.len());
         assert_eq!(back, bits);
+    }
+
+    #[test]
+    fn report_slave_id_roundtrip() {
+        // запрос без нагрузки: [0x11]
+        let req = Request::ReportSlaveId;
+        assert_eq!(req.encode(), vec![FC_REPORT_SLAVE_ID]);
+        assert_eq!(req.func(), FC_REPORT_SLAVE_ID);
+        // ответ: byte count + данные (slave id, индикатор, доп. данные)
+        let resp = vec![0x11, 0x04, 0x41, 0xFF, 0x10, 0x02];
+        match decode_response(&resp).unwrap() {
+            Response::ReportSlaveId { data } => {
+                assert_eq!(data, vec![0x41, 0xFF, 0x10, 0x02])
+            }
+            other => panic!("wrong response: {other:?}"),
+        }
+        // короткий ответ — усечение ловится
+        assert!(decode_response(&[0x11, 0x08, 0x01]).is_err());
+        // encode_response (сервер) даёт тот же вид
+        let pdu = encode_response(
+            FC_REPORT_SLAVE_ID,
+            &Response::ReportSlaveId {
+                data: vec![0x41, 0xFF],
+            },
+        );
+        assert_eq!(pdu, vec![0x11, 0x02, 0x41, 0xFF]);
+    }
+
+    #[test]
+    fn device_identification_roundtrip() {
+        // запрос FC43: [0x2B, 0x0E, код чтения, объект]
+        let req = Request::ReadDeviceIdentification {
+            read_code: 0x01,
+            object_id: 0x00,
+        };
+        assert_eq!(req.encode(), vec![0x2B, 0x0E, 0x01, 0x00]);
+        assert_eq!(decode_request(&req.encode()).unwrap(), req);
+        // ответ: MEI 0x0E, conformity, more/next, count, объекты {id, len, байты}
+        let mut resp = vec![0x2B, 0x0E, 0x01, 0x00, 0x02];
+        resp.push(0x00);
+        resp.push(0x04);
+        resp.extend(b"Acme");
+        resp.push(0x01);
+        resp.push(0x06);
+        resp.extend(b"EM-100");
+        match decode_response(&resp).unwrap() {
+            Response::DeviceIdentification {
+                conformity,
+                more_follows,
+                next_object,
+                objects,
+            } => {
+                assert_eq!(conformity, 0x01);
+                assert!(!more_follows);
+                assert_eq!(next_object, 0x00);
+                assert_eq!(
+                    objects,
+                    vec![
+                        (0x00, b"Acme".to_vec()),
+                        (0x01, b"EM-100".to_vec())
+                    ]
+                );
+            }
+            other => panic!("wrong response: {other:?}"),
+        }
+        // бит «ещё впереди» читается из старшего бита байта next_object
+        let resp = vec![0x2B, 0x0E, 0x01, 0x80 | 0x03, 0x00];
+        let r = decode_response(&resp).unwrap();
+        match r {
+            Response::DeviceIdentification { more_follows, next_object, .. } => {
+                assert!(more_follows);
+                assert_eq!(next_object, 0x03);
+            }
+            other => panic!("wrong response: {other:?}"),
+        }
+        // не 0x0E MEI — ошибка значения
+        assert!(decode_response(&[0x2B, 0x0F, 0x01, 0x00, 0x00]).is_err());
+        // усечённый объект — ошибка длины
+        assert!(decode_response(&[0x2B, 0x0E, 0x01, 0x00, 0x01, 0x00, 0x05, 0x41]).is_err());
+        // encode_response (сервер) собирает ответ того же вида
+        let pdu = encode_response(
+            FC_ENCAPSULATED_TRANSPORT,
+            &Response::DeviceIdentification {
+                conformity: 0x01,
+                more_follows: false,
+                next_object: 0,
+                objects: vec![(0x02, b"2.01".to_vec())],
+            },
+        );
+        assert_eq!(pdu, vec![0x2B, 0x0E, 0x01, 0x00, 0x01, 0x02, 0x04, b'2', b'.', b'0', b'1']);
     }
 }

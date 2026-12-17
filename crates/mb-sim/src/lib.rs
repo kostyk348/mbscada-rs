@@ -13,6 +13,16 @@ pub mod net;
 /// Default size of each register/bits area.
 pub const DEFAULT_SIZE: usize = 65536;
 
+/// Идентификация по умолчанию: FC17 по примеру §4.8 спецификации
+/// (тип 0x41, индикатор 0xFF, hardware 0x10, software 0x02),
+/// FC43 — объекты 0-2 как у типового счётчика.
+const DEFAULT_SLAVE_ID: [u8; 4] = [0x41, 0xFF, 0x10, 0x02];
+const DEFAULT_DEV_ID: [(u8, &str); 3] = [
+    (0x00, "Acme"),
+    (0x01, "EM-100"),
+    (0x02, "2.01"),
+];
+
 /// A simulated Modbus device.
 #[derive(Debug, Clone)]
 pub struct Sim {
@@ -28,6 +38,12 @@ pub struct Sim {
     pub silent: bool,
     /// Принудительный exception-код вместо нормального ответа (1..=11).
     pub force_exc: Option<u8>,
+    /// Идентификация устройства (mbmap §4.8): байты ответа FC17 Report Slave ID
+    /// (slave id, индикатор запуска, доп. данные — то, что в руководстве идёт
+    /// после «byte count»).
+    pub slave_id_data: Vec<u8>,
+    /// Объекты FC43 Read Device Identification: (object id, ASCII-строка).
+    pub dev_id: Vec<(u8, String)>,
 }
 
 /// Настраиваемые размеры областей (как «Address range» в Modbus Slave):
@@ -158,6 +174,8 @@ impl Sim {
             delay_ms: 0,
             silent: false,
             force_exc: None,
+            slave_id_data: DEFAULT_SLAVE_ID.to_vec(),
+            dev_id: DEFAULT_DEV_ID.iter().map(|(i, s)| (*i, s.to_string())).collect(),
         }
     }
 
@@ -171,6 +189,8 @@ impl Sim {
             delay_ms: 0,
             silent: false,
             force_exc: None,
+            slave_id_data: DEFAULT_SLAVE_ID.to_vec(),
+            dev_id: DEFAULT_DEV_ID.iter().map(|(i, s)| (*i, s.to_string())).collect(),
         }
     }
 
@@ -288,6 +308,25 @@ impl Sim {
                 Ok(Response::Registers(
                     self.holding[ra..ra + *read_qty as usize].to_vec(),
                 ))
+            }
+            Request::ReportSlaveId => Ok(Response::ReportSlaveId {
+                data: self.slave_id_data.clone(),
+            }),
+            Request::ReadDeviceIdentification { object_id, .. } => {
+                // отдаём объекты с запрошенного id и дальше (простая страничная
+                // выдача: more_follows никогда не ставится)
+                let objects: Vec<(u8, Vec<u8>)> = self
+                    .dev_id
+                    .iter()
+                    .filter(|(id, _)| *id >= *object_id)
+                    .map(|(id, s)| (*id, s.as_bytes().to_vec()))
+                    .collect();
+                Ok(Response::DeviceIdentification {
+                    conformity: 0x01,
+                    more_follows: false,
+                    next_object: 0,
+                    objects,
+                })
             }
         }
     }
@@ -454,5 +493,50 @@ mod bank_tests {
             Err(ExceptionCode::IllegalDataAddress)
         ));
         assert!(b.apply(3, &Request::ReadCoils { addr: 3, qty: 1 }).unwrap().is_ok());
+    }
+
+    #[test]
+    fn reports_slave_id() {
+        let mut sim = Sim::new(5);
+        let resp = sim.apply(&Request::ReportSlaveId).unwrap();
+        match resp {
+            Response::ReportSlaveId { data } => assert_eq!(data, vec![0x41, 0xFF, 0x10, 0x02]),
+            other => panic!("wrong response: {other:?}"),
+        }
+        // error simulator действует и на идентификацию (молчание на уровне PDU)
+        sim.silent = true;
+        assert!(sim.reply_pdu(&Request::ReportSlaveId.encode()).is_none());
+    }
+
+    #[test]
+    fn serves_device_identification() {
+        let mut sim = Sim::new(1);
+        let resp = sim
+            .apply(&Request::ReadDeviceIdentification { read_code: 1, object_id: 0 })
+            .unwrap();
+        match resp {
+            Response::DeviceIdentification { objects, more_follows, .. } => {
+                assert_eq!(
+                    objects,
+                    vec![
+                        (0x00, b"Acme".to_vec()),
+                        (0x01, b"EM-100".to_vec()),
+                        (0x02, b"2.01".to_vec()),
+                    ]
+                );
+                assert!(!more_follows);
+            }
+            other => panic!("wrong response: {other:?}"),
+        }
+        // объекты с запрошенного id и дальше
+        let resp = sim
+            .apply(&Request::ReadDeviceIdentification { read_code: 1, object_id: 1 })
+            .unwrap();
+        match resp {
+            Response::DeviceIdentification { objects, .. } => {
+                assert_eq!(objects, vec![(0x01, b"EM-100".to_vec()), (0x02, b"2.01".to_vec())])
+            }
+            other => panic!("wrong response: {other:?}"),
+        }
     }
 }

@@ -116,6 +116,17 @@ function setStatus(text, cls) {
 }
 
 /* ── таблица: значения считает wasm (decode_regs + display_value) ───── */
+/* raw-ключ для таблиц enum/sentinel (mbmap §4.1/§4.2): только 16-битные
+   форматы, порядок байтов учитывается — как format::raw_int в движке */
+function rawKeyOf(slice, fmt) {
+  if (fmt !== "u16" && fmt !== "i16" && fmt !== "hex" && fmt !== "bin" &&
+      fmt !== "ascii16" && fmt !== "u16_swapped" && fmt !== "i16_swapped") return null;
+  var r = slice[0] | 0;
+  if (fmt === "u16_swapped" || fmt === "i16_swapped") r = ((r & 0xff) << 8) | ((r >> 8) & 0xff);
+  if ((fmt === "i16" || fmt === "i16_swapped") && r >= 32768) r -= 65536;
+  return String(r);
+}
+
 function render() {
   var tb = document.getElementById("tb"), html = "", i, j, p, step, rows, addr, k;
   if (!polls.length) {
@@ -137,6 +148,12 @@ function render() {
           var vals = JSON.parse(wasm_bindgen.decode_regs(slice, p.fmt));
           valTxt = wasm_bindgen.display_value(slice[0], vals[0] || 0, p.fmt, p.mult || 1, p.div || 1, p.offset || 0);
         } catch (e) { valTxt = "?"; }
+        // подпись enum/sentinel вместо числа (enum приоритетнее, как в спеке)
+        var rk = rawKeyOf(slice, p.fmt);
+        if (rk != null) {
+          var tag = (p.enums && p.enums[rk]) || (p.sentinels && p.sentinels[rk]) || null;
+          if (tag) valTxt = tag;
+        }
       }
       html += "<tr><td>" + esc(p.labels[addr] || p.name) + "</td>";
       html += "<td>" + (p.func < 10 ? "0" + p.func : p.func) + "</td>";

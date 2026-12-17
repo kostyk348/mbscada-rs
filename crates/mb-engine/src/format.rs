@@ -240,6 +240,35 @@ pub fn decode(regs: &[u16], fmt: Fmt) -> Vec<f64> {
     }
 }
 
+/// Точное целое raw-значение строки (без масштаба) — для сравнения с ключами
+/// enum/sentinel/reference (mbmap §4.1/§4.2/§4.6). Плавающие форматы и строки
+/// не сравниваются: None.
+pub fn raw_int(regs: &[u16], fmt: Fmt) -> Option<i128> {
+    let c = |i: usize| regs.get(i).copied().unwrap_or(0);
+    Some(match fmt {
+        Fmt::U16 | Fmt::Hex | Fmt::Bin => c(0) as i128,
+        Fmt::I16 => c(0) as i16 as i128,
+        Fmt::U16Swapped => swap16(c(0)) as i128,
+        Fmt::I16Swapped => swap16(c(0)) as u16 as i16 as i128,
+        Fmt::U32 | Fmt::Hex32 => word_order(c(0), c(1), Fmt::F32Abcd) as i128,
+        Fmt::I32 => word_order(c(0), c(1), Fmt::F32Abcd) as u32 as i32 as i128,
+        Fmt::U32Cdab | Fmt::U32Badc | Fmt::U32Dcba => word_order(c(0), c(1), fmt) as i128,
+        Fmt::I32Cdab | Fmt::I32Badc | Fmt::I32Dcba => {
+            word_order(c(0), c(1), fmt) as u32 as i32 as i128
+        }
+        Fmt::U64 => bits64_of([c(0), c(1), c(2), c(3)], false, false) as i128,
+        Fmt::I64 => bits64_of([c(0), c(1), c(2), c(3)], false, false) as i64 as i128,
+        Fmt::U64WordSwap => bits64_of([c(0), c(1), c(2), c(3)], true, false) as i128,
+        Fmt::U64ByteSwap => bits64_of([c(0), c(1), c(2), c(3)], false, true) as i128,
+        Fmt::U64FullSwap => bits64_of([c(0), c(1), c(2), c(3)], true, true) as i128,
+        Fmt::I64WordSwap => bits64_of([c(0), c(1), c(2), c(3)], true, false) as i64 as i128,
+        Fmt::I64ByteSwap => bits64_of([c(0), c(1), c(2), c(3)], false, true) as i64 as i128,
+        Fmt::I64FullSwap => bits64_of([c(0), c(1), c(2), c(3)], true, true) as i64 as i128,
+        // float32/float64 и ascii-строки: подписи не сравниваются
+        _ => return None,
+    })
+}
+
 /// Human-readable display string with scaling applied (`mult/div + offset`).
 pub fn display(raw: u16, value: f64, fmt: Fmt, mult: f64, div: f64, offset: f64) -> String {
     let d = if div == 0.0 { 1.0 } else { div };

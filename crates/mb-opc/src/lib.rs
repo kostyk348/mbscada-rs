@@ -710,6 +710,13 @@ mod tests {
             alarms: std::collections::HashMap::new(),
             source: String::new(),
             row_styles: std::collections::HashMap::new(),
+            enums: std::collections::HashMap::new(),
+            sentinels: std::collections::HashMap::new(),
+            write_min: None,
+            write_max: None,
+            references: std::collections::HashMap::new(),
+            roles: std::collections::HashMap::new(),
+            bit_of: std::collections::HashMap::new(),
         }
     }
 
@@ -761,6 +768,7 @@ mod tests {
             serial: Default::default(),
             timeout_ms: 500,
             slave: 11,
+            mbmap: None,
         }];
         let tags = tags_from_polls(&[p], &conns);
         assert_eq!(tags[0].slave, 11);
@@ -859,6 +867,7 @@ mod tests {
             serial: Default::default(),
             timeout_ms: 500,
             slave: 5,
+            mbmap: None,
         }];
         let computed = vec![ComputedTag {
             name: "ΔT".into(),

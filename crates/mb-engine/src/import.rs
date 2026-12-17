@@ -166,6 +166,13 @@ pub fn table_to_poll(t: &Table, conn_id: &str, poll_id: u32) -> Poll {
         alarms: HashMap::new(),
         source: t.path.clone(),
         row_styles: HashMap::new(),
+        enums: HashMap::new(),
+        sentinels: HashMap::new(),
+        write_min: None,
+        write_max: None,
+        references: HashMap::new(),
+        roles: HashMap::new(),
+        bit_of: HashMap::new(),
     }
 }
 
@@ -179,6 +186,7 @@ fn conn(id: String, name: String, host: String, port: u16, slave: u8) -> Connect
         serial: SerialCfg::default(),
         timeout_ms: 1000,
         slave: if slave == 0 { 1 } else { slave },
+        mbmap: None,
     }
 }
 
@@ -204,6 +212,16 @@ fn conn_from_map(id: String, name: String, m: &crate::mbmap::MbmapPolls) -> Conn
         },
         timeout_ms: 1000,
         slave: if m.unit_id == 0 { 1 } else { m.unit_id },
+        // карта целиком: модели/прошивки/identify — для «Проверить карту» и
+        // «Паспорт устройства» (§9)
+        mbmap: Some(crate::model::MbmapMeta {
+            vendor: m.vendor.clone(),
+            model: m.model.clone(),
+            models: m.models.clone(),
+            firmware_min: m.firmware_min.clone(),
+            firmware_max: m.firmware_max.clone(),
+            identify: m.identify.clone(),
+        }),
     }
 }
 
@@ -358,6 +376,14 @@ pub fn import_paths(paths: Vec<String>) -> ImportResult {
                 report.slave = m.unit_id;
                 reports.push(report);
                 let base = polls.len() as u32;
+                let base_polls = polls.len();
+                // позиция бита bool-регистра в слове: в движке enum-подписи
+                // битовых строк сравниваются с битом, а не со всем словом
+                for (idx, addr, bit, _) in &m.bit_names {
+                    if let Some(p) = polls.get_mut(base_polls + *idx as usize) {
+                        p.bit_of.entry(addr.to_string()).or_insert(*bit);
+                    }
+                }
                 for (idx, addr, bit, bname) in &m.bit_names {
                     bit_names.push(BitName {
                         poll: base + idx,

@@ -1205,6 +1205,459 @@ fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
+/* ------- карта mbmap: «Проверить карту» и «Паспорт устройства» (§9) ----- */
+
+/// Результат одной проверки карты или поле паспорта устройства.
+#[derive(Serialize)]
+struct CheckOutDto {
+    /// reference | model | firmware | serial | identify
+    kind: String,
+    name: String,
+    /// Адрес (десятичный) или источник (FC17/FC43).
+    at: String,
+    expected: String,
+    got: String,
+    /// match | mismatch | failed | unknown | info
+    outcome: String,
+}
+
+/// ASCII из регистров (big-endian байты), хвостовые NUL/пробелы срезаны.
+fn ascii_of(regs: &[u16]) -> String {
+    let mut s = String::new();
+    for r in regs {
+        s.push((r >> 8) as u8 as char);
+        s.push((*r & 0xff) as u8 as char);
+    }
+    s.trim_end_matches(['\0', ' ']).to_string()
+}
+
+/// Биты (FC1/FC2) в слова регистров — для raw-сравнения.
+fn bits_to_regs(bits: &[bool]) -> Vec<u16> {
+    bits.chunks(16)
+        .map(|c| {
+            c.iter()
+                .enumerate()
+                .fold(0u16, |acc, (i, b)| if *b { acc | (1 << i) } else { acc })
+        })
+        .collect()
+}
+
+/// Целое из строки «362» / «0x016A» (§2.1).
+fn int_of(s: &str) -> Option<i128> {
+    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        i128::from_str_radix(h, 16).ok()
+    } else {
+        s.parse::<i128>().ok()
+    }
+}
+
+/// Первая версия в тексте («V2.01b» → «2.01», «102» → «102»).
+fn version_of(text: &str) -> Option<String> {
+    let mut cur = String::new();
+    for ch in text.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_digit() || ch == '.' {
+            cur.push(ch);
+        } else {
+            let t = cur.trim_matches('.');
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+            cur.clear();
+        }
+    }
+    None
+}
+
+fn parse_version(s: &str) -> Vec<u64> {
+    s.split('.').filter_map(|p| p.trim().parse::<u64>().ok()).collect()
+}
+
+/// Покомпонентное сравнение версий: граница «2.1» покрывает и 2.1.4 (§3.2).
+fn version_cmp(v: &[u64], bound: &[u64]) -> std::cmp::Ordering {
+    for (i, b) in bound.iter().enumerate() {
+        let a = v.get(i).copied().unwrap_or(0);
+        if a != *b {
+            return a.cmp(b);
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+/// (версия в диапазоне прошивок, диапазон вообще задан) — §3.2.
+fn fw_ok(version: &str, min: &str, max: &str) -> (bool, bool) {
+    let v = parse_version(version);
+    let ok_min =
+        min.is_empty() || version_cmp(&v, &parse_version(min)) != std::cmp::Ordering::Less;
+    let ok_max =
+        max.is_empty() || version_cmp(&v, &parse_version(max)) != std::cmp::Ordering::Greater;
+    (ok_min && ok_max, !min.is_empty() || !max.is_empty())
+}
+
+fn fw_bounds(meta: &mb_engine::model::MbmapMeta) -> String {
+    match (
+        !meta.firmware_min.is_empty(),
+        !meta.firmware_max.is_empty(),
+    ) {
+        (true, true) => format!("{}–{}", meta.firmware_min, meta.firmware_max),
+        (true, false) => format!("≥{}", meta.firmware_min),
+        (false, true) => format!("≤{}", meta.firmware_max),
+        _ => String::new(),
+    }
+}
+
+/// Поле FC17 из байтов данных ответа (offset — от первого байта после
+/// «byte count», §4.8); enum-таблица переводит число в подпись.
+fn fc17_value(data: &[u8], f: &mb_engine::model::IdentifyField) -> Option<String> {
+    let off = f.offset? as usize;
+    let raw = match f.ftype.as_deref() {
+        Some("uint8") => data.get(off).map(|b| b.to_string()),
+        Some("uint16") => data
+            .get(off..off + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]).to_string()),
+        Some("string") => {
+            let len = f.length.unwrap_or(0) as usize;
+            data.get(off..off + len).map(|b| {
+                String::from_utf8_lossy(b)
+                    .trim_end_matches(['\0', ' '])
+                    .to_string()
+            })
+        }
+        _ => None,
+    };
+    raw.map(|v| match (&f.enum_table, &v) {
+        (Some(t), s) => t.get(s).cloned().unwrap_or(s.clone()),
+        _ => v,
+    })
+}
+
+/// Объекты FC43: страничная выдача «ещё впереди» читается до трёх раз.
+fn fc43_objects(tr: &mut Box<dyn mb_engine::Transport>, unit: u8) -> Vec<(u8, Vec<u8>)> {
+    let mut objects = Vec::new();
+    let mut next = 0u8;
+    for _ in 0..3 {
+        let req = mb_proto::pdu::Request::ReadDeviceIdentification {
+            read_code: 1,
+            object_id: next,
+        }
+        .encode();
+        let resp = tr
+            .call(unit, &req)
+            .ok()
+            .and_then(|r| mb_proto::pdu::decode_response(&r).ok());
+        match resp {
+            Some(mb_proto::pdu::Response::DeviceIdentification {
+                objects: os,
+                more_follows,
+                next_object,
+                ..
+            }) => {
+                objects.extend(os);
+                if !more_follows || next_object == 0 {
+                    break;
+                }
+                next = next_object;
+            }
+            _ => break,
+        }
+    }
+    objects
+}
+
+/// Роли из identify (§4.8): значения устройства + сверка модели/прошивки с
+/// картой. Роли, уже проверенные по регистрам (§4.7), не дублируются.
+fn identify_report(
+    tr: &mut Box<dyn mb_engine::Transport>,
+    unit: u8,
+    meta: &mb_engine::model::MbmapMeta,
+    role_done: &std::collections::HashSet<String>,
+) -> Vec<CheckOutDto> {
+    let Some(spec) = &meta.identify else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in &spec.fields {
+        if role_done.contains(f.role.as_deref().unwrap_or("")) {
+            continue; // регистр с этой ролью уже ответил (спека: он важнее)
+        }
+        let got = match spec.function {
+            17 => tr
+                .call(unit, &mb_proto::pdu::Request::ReportSlaveId.encode())
+                .ok()
+                .and_then(|r| mb_proto::pdu::decode_response(&r).ok())
+                .and_then(|r| match r {
+                    mb_proto::pdu::Response::ReportSlaveId { data } => Some(data),
+                    _ => None,
+                })
+                .and_then(|d| fc17_value(&d, f)),
+            43 => {
+                let objects = fc43_objects(tr, unit);
+                f.object
+                    .and_then(|o| objects.iter().find(|(id, _)| *id == o))
+                    .map(|(_, b)| {
+                        String::from_utf8_lossy(b)
+                            .trim_end_matches(['\0', ' '])
+                            .to_string()
+                    })
+            }
+            _ => None,
+        };
+        let (kind, expected, outcome) = match f.role.as_deref() {
+            Some("model") => {
+                let g = got.as_deref().map(|s| s.trim().to_lowercase());
+                let outcome = match g {
+                    None => "unknown",
+                    Some(_) if meta.models.is_empty() => "unknown",
+                    Some(g)
+                        if meta
+                            .models
+                            .iter()
+                            .any(|m| m.trim().to_lowercase() == g) =>
+                    {
+                        "match"
+                    }
+                    _ => "mismatch",
+                };
+                ("model".to_string(), meta.models.join(", "), outcome)
+            }
+            Some("firmware") => {
+                let has = !meta.firmware_min.is_empty() || !meta.firmware_max.is_empty();
+                let ok = got
+                    .as_deref()
+                    .map(|v| fw_ok(v, &meta.firmware_min, &meta.firmware_max).0)
+                    .unwrap_or(false);
+                let outcome = if got.is_none() || !has {
+                    "unknown"
+                } else if ok {
+                    "match"
+                } else {
+                    "mismatch"
+                };
+                ("firmware".to_string(), fw_bounds(meta), outcome)
+            }
+            Some("serial") => ("serial".to_string(), String::new(), "info"),
+            _ => (
+                "identify".to_string(),
+                String::new(),
+                if got.is_some() { "info" } else { "unknown" },
+            ),
+        };
+        out.push(CheckOutDto {
+            kind,
+            name: f.name.clone(),
+            at: if spec.function == 17 { "FC17" } else { "FC43" }.into(),
+            expected,
+            got: got.unwrap_or_default(),
+            outcome: outcome.into(),
+        });
+    }
+    out
+}
+
+/// «Проверить карту» (§9): эталонные значения (§4.6), регистры идентификации
+/// (§4.7) и identify (§4.8) читаются с устройства и сверяются с картой.
+#[tauri::command]
+fn check_map(
+    conn: mb_engine::model::Connection,
+    polls: Vec<Poll>,
+) -> Result<Vec<CheckOutDto>, String> {
+    let Some(meta) = conn.mbmap.clone() else {
+        return Err("соединение не из карты mbmap — проверять нечего".into());
+    };
+    let interesting: Vec<&Poll> = polls
+        .iter()
+        .filter(|p| !p.references.is_empty() || !p.roles.is_empty())
+        .collect();
+    if interesting.is_empty() && meta.identify.is_none() {
+        return Err(
+            "в карте нет эталонов (§4.6), ролей (§4.7) и identify (§4.8) — проверять нечего"
+                .into(),
+        );
+    }
+    let mut out: Vec<CheckOutDto> = Vec::new();
+    let mut tr = mb_engine::open_transport(&conn).map_err(|e| e.to_string())?;
+    let mut role_done: std::collections::HashSet<String> = Default::default();
+
+    for p in &interesting {
+        let limit = if p.func <= 2 { 2000u16 } else { 125 };
+        let req = match p.func {
+            1 => mb_proto::pdu::Request::ReadCoils { addr: p.start, qty: p.qty.min(limit) }.encode(),
+            2 => mb_proto::pdu::Request::ReadDiscreteInputs { addr: p.start, qty: p.qty.min(limit) }.encode(),
+            4 => mb_proto::pdu::Request::ReadInputRegisters { addr: p.start, qty: p.qty.min(limit) }.encode(),
+            _ => mb_proto::pdu::Request::ReadHoldingRegisters { addr: p.start, qty: p.qty.min(limit) }.encode(),
+        };
+        let unit = if p.slave == 0 { conn.slave } else { p.slave };
+        let regs = tr
+            .call(unit, &req)
+            .ok()
+            .and_then(|resp| match mb_proto::pdu::decode_response(&resp) {
+                Ok(mb_proto::pdu::Response::Registers(rs)) => Some(rs),
+                Ok(mb_proto::pdu::Response::Bits(bs)) => Some(bits_to_regs(&bs)),
+                _ => None,
+            });
+        let step = p.fmt.regs_per_value();
+        let raw_at = |rs: &[u16], addr: u16| -> Option<i128> {
+            let i = (addr - p.start) as usize;
+            rs.get(i * step..(i + 1) * step)
+                .and_then(|sl| mb_engine::format::raw_int(sl, p.fmt))
+        };
+        let got_label = |rs: &[u16], addr: u16, raw: Option<i128>| -> String {
+            if matches!(
+                p.fmt,
+                mb_engine::Fmt::Ascii16 | mb_engine::Fmt::Ascii16Swapped
+            ) {
+                let i = (addr - p.start) as usize;
+                return rs.get(i * step..(i + 1) * step)
+                    .map(|sl| ascii_of(sl))
+                    .unwrap_or_default();
+            }
+            match raw {
+                Some(v) => p
+                    .enums
+                    .get(&v.to_string())
+                    .cloned()
+                    .unwrap_or_else(|| v.to_string()),
+                None => String::new(),
+            }
+        };
+        let Some(rs) = regs else {
+            // чтение не удалось: эталоны «failed», роли «unknown» (§9)
+            for (a, exp) in &p.references {
+                out.push(CheckOutDto {
+                    kind: "reference".into(),
+                    name: p.label_of(a.parse().unwrap_or(0)),
+                    at: a.clone(),
+                    expected: exp.clone(),
+                    got: String::new(),
+                    outcome: "failed".into(),
+                });
+            }
+            for (a, rl) in &p.roles {
+                out.push(CheckOutDto {
+                    kind: rl.clone(),
+                    name: p.label_of(a.parse().unwrap_or(0)),
+                    at: a.clone(),
+                    expected: String::new(),
+                    got: String::new(),
+                    outcome: "unknown".into(),
+                });
+            }
+            continue;
+        };
+        for (a, exp) in &p.references {
+            let addr: u16 = a.parse().unwrap_or(0);
+            let got = raw_at(&rs, addr).map(|v| v.to_string()).unwrap_or_default();
+            let outcome = match (int_of(exp), got.parse::<i128>().ok()) {
+                (Some(e), Some(g)) if e == g => "match",
+                (Some(_), Some(_)) => "mismatch",
+                _ => "unknown",
+            };
+            out.push(CheckOutDto {
+                kind: "reference".into(),
+                name: p.label_of(addr),
+                at: a.clone(),
+                expected: exp.clone(),
+                got,
+                outcome: outcome.into(),
+            });
+        }
+        for (a, rl) in &p.roles {
+            let addr: u16 = a.parse().unwrap_or(0);
+            let raw = raw_at(&rs, addr);
+            let got = got_label(&rs, addr, raw);
+            match rl.as_str() {
+                "model" => {
+                    let g = got.trim().to_lowercase();
+                    let outcome = if g.is_empty() || meta.models.is_empty() {
+                        "unknown"
+                    } else if meta
+                        .models
+                        .iter()
+                        .any(|m| m.trim().to_lowercase() == g)
+                    {
+                        role_done.insert("model".into());
+                        "match"
+                    } else {
+                        role_done.insert("model".into());
+                        "mismatch"
+                    };
+                    out.push(CheckOutDto {
+                        kind: "model".into(),
+                        name: p.label_of(addr),
+                        at: a.clone(),
+                        expected: meta.models.join(", "),
+                        got,
+                        outcome: outcome.into(),
+                    });
+                }
+                "firmware" => {
+                    let version = if matches!(
+                        p.fmt,
+                        mb_engine::Fmt::Ascii16 | mb_engine::Fmt::Ascii16Swapped
+                    ) {
+                        version_of(&got)
+                    } else {
+                        // число: инженерное значение и есть версия (§4.7)
+                        raw.map(|v| {
+                            let d = if p.div == 0.0 { 1.0 } else { p.div };
+                            format!("{:.2}", v as f64 * p.mult / d + p.offset)
+                        })
+                        .and_then(|s| version_of(&s))
+                    };
+                    let has = !meta.firmware_min.is_empty() || !meta.firmware_max.is_empty();
+                    let ok = version
+                        .as_deref()
+                        .map(|v| fw_ok(v, &meta.firmware_min, &meta.firmware_max).0)
+                        .unwrap_or(false);
+                    let outcome = if version.is_none() || !has {
+                        "unknown"
+                    } else if ok {
+                        role_done.insert("firmware".into());
+                        "match"
+                    } else {
+                        role_done.insert("firmware".into());
+                        "mismatch"
+                    };
+                    out.push(CheckOutDto {
+                        kind: "firmware".into(),
+                        name: p.label_of(addr),
+                        at: a.clone(),
+                        expected: fw_bounds(&meta),
+                        got: version.unwrap_or_default(),
+                        outcome: outcome.into(),
+                    });
+                }
+                _ => {
+                    out.push(CheckOutDto {
+                        kind: "serial".into(),
+                        name: p.label_of(addr),
+                        at: a.clone(),
+                        expected: String::new(),
+                        got,
+                        outcome: "info".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    out.extend(identify_report(&mut tr, conn.slave, &meta, &role_done));
+    Ok(out)
+}
+
+/// «Паспорт устройства» (§4.8): только идентификация от устройства.
+#[tauri::command]
+fn identify_device(conn: mb_engine::model::Connection) -> Result<Vec<CheckOutDto>, String> {
+    let Some(meta) = conn.mbmap.clone() else {
+        return Err("соединение не из карты mbmap".into());
+    };
+    if meta.identify.is_none() {
+        return Err("в карте нет секции identify (§4.8)".into());
+    }
+    let mut tr = mb_engine::open_transport(&conn).map_err(|e| e.to_string())?;
+    let empty = Default::default();
+    Ok(identify_report(&mut tr, conn.slave, &meta, &empty))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1245,6 +1698,8 @@ pub fn run() {
             scan_units,
             slave_read,
             slave_write,
+            check_map,
+            identify_device,
         ])
         .run(tauri::generate_context!())
         .expect("error while running mbSCADA");

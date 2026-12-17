@@ -49,6 +49,13 @@ fn poll(poll_id: u32, name: &str, start: u16, qty: u16) -> Poll {
         alarms: std::collections::HashMap::new(),
         source: String::new(),
         row_styles: std::collections::HashMap::new(),
+        enums: std::collections::HashMap::new(),
+        sentinels: std::collections::HashMap::new(),
+        write_min: None,
+        write_max: None,
+        references: std::collections::HashMap::new(),
+        roles: std::collections::HashMap::new(),
+        bit_of: std::collections::HashMap::new(),
     }
 }
 
@@ -62,6 +69,7 @@ fn conn(port: u16) -> Connection {
         serial: Default::default(),
         timeout_ms: 500,
         slave: 1,
+        mbmap: None,
     }
 }
 
