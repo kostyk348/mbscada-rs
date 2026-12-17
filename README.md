@@ -61,7 +61,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 </details>
 
-## ⬇ Download v1.10.0
+## ⬇ Download v1.15.0
 
 Prebuilt installers for every platform — no Rust toolchain needed.
 Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/latest):
@@ -197,7 +197,7 @@ so registers, addresses and the journal render identically on every machine.
 ### 🤝 Modbus Poll compatibility
 
 - **Import** of `.mbp` (single window) and `.mbw` (workspace with the window list) — one by one or by folder.
-- **Import of mbmap register maps** (`*.mbmap.json`, version 2 of the open [mbmap](https://github.com/nobrega8/mbmap-library) format): the registers of a device map become polls (neighbouring registers of one area and format share a poll, labels from the names, scale, offset and unit carried over). Bit fields, `scale_factor` registers and byte/word orders the formats cannot show are left out and listed in the console.
+- **Import of mbmap register maps** (`*.mbmap.json`, version 2 of the open [mbmap](https://github.com/nobrega8/mbmap-library) format): the registers of a device map become polls (neighbouring registers of one area and format share a poll, labels from the names, scale, offset and unit carried over). Full v2 coverage since v1.15: every byte/word order of spec §6 decodes **and writes back** (little `int16`/`int32`/`uint32`/`int64`/`uint64`/`float64`, swapped ASCII strings), `bool` with `bit` and one-bit fields become named bits of the row (the bitstrip), `parts` name the rows of a string block and the bits of a `uint16` word, `read_alone`/`read_group` and the device's own `max_read_registers`/`max_read_bits` shape the polls, and `protocol`/`baudrate`/`parity`/`databits`/`stopbits` carry into the import connection. Still left out, and named in the console: `scale_factor` registers, bit fields wider than one bit, parts of 32/64-bit words, `enums`/`sentinels` labels.
 - **Byte-exact round-trip** (`mbp_doc`): the file is segmented (`head` / row records / closing marker) and reassembled **bit-for-bit**; editing an alias touches nothing else. Verified byte-exactly against a private real-file corpus produced by Modbus Poll 10.5 (7 files, RU aliases, UTF‑16 markers); CI runs the same test on a public synthetic corpus.
 - Format, multiplier, address base, aliases and colours carry over into polls; imported polls bind to **your own connections** (host:port match first, else the first one) — no connections are silently pulled from the files. Each connection carries a default **slave ID** that its polls inherit (a poll may still override it).
 
@@ -334,6 +334,11 @@ TCP / RTU / RTU-over-TCP are production paths with integration tests. ASCII fram
 
 **Why Rust?**
 One executable, no runtime, memory-safe poller — and the whole engine is testable headlessly (see `cargo test`).
+
+## 👥 Contributors
+
+- **[nobrega8](https://github.com/nobrega8)** — author of the open [mbmap](https://github.com/nobrega8/mbmap-library) register-map format and of the mbmap import in mbSCADA ([PR #52](https://github.com/kostyk348/mbscada-rs/pull/52)); v1.15.0 completes the v2 coverage on top of it: byte/word orders, bit fields, `parts`, connection defaults.
+- **[Konstantin](https://github.com/kostyk348)** — author and maintainer.
 
 ## 🤝 Contributing
 
