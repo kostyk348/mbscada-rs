@@ -212,6 +212,10 @@ pub fn encode_word(rawf: f64, fmt: Fmt) -> u16 {
             let x = rawf.round().clamp(0.0, 65535.0) as u16;
             (x << 8) | (x >> 8)
         }
+        Fmt::I16Swapped => {
+            let x = rawf.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16 as u16;
+            (x << 8) | (x >> 8)
+        }
         // U16 / Hex / Bin / Ascii16 — просто слово; hex/bin/ascii клиент
         // пишет числом, как и в таблице приложения.
         _ => rawf.round().clamp(0.0, 65535.0) as u16,
@@ -219,30 +223,65 @@ pub fn encode_word(rawf: f64, fmt: Fmt) -> u16 {
 }
 
 /// Разложить сырые единицы на слова Modbus в порядке байтов формата
-/// (32/64-битные форматы: ABCD / CDAB / BADC / DCBA).
+/// (32/64-битные форматы: ABCD / CDAB / BADC / DCBA и порядки mbmap §6).
 pub fn encode_words(rawf: f64, fmt: Fmt, regs: usize) -> Vec<u16> {
     let swap16 = |x: u16| -> u16 { (x << 8) | (x >> 8) };
-    if fmt == Fmt::F64 {
-        // четыре слова, старшее первым (c[0]<<48 | c[1]<<32 | c[2]<<16 | c[3])
-        let bits = rawf.to_bits();
-        (0..4).rev().map(|i| ((bits >> (16 * i)) & 0xFFFF) as u16).collect()
-    } else if fmt.is_float() {
-        let bits = (rawf as f32).to_bits();
-        let (hi, lo) = ((bits >> 16) as u16, bits as u16);
-        match fmt {
-            Fmt::F32Cdab => vec![lo, hi],
-            Fmt::F32Badc => vec![swap16(hi), swap16(lo)],
-            Fmt::F32Dcba => vec![swap16(lo), swap16(hi)],
-            _ => vec![hi, lo],
+    // перестановки — инволюции: кодирование зеркалит декодирование format.rs
+    let (word_swap, byte_swap) = match fmt {
+        Fmt::F32Cdab | Fmt::U32Cdab | Fmt::I32Cdab => (true, false),
+        Fmt::F32Badc | Fmt::U32Badc | Fmt::I32Badc => (false, true),
+        Fmt::F32Dcba | Fmt::U32Dcba | Fmt::I32Dcba => (true, true),
+        Fmt::U64WordSwap | Fmt::I64WordSwap | Fmt::F64WordSwap => (true, false),
+        Fmt::U64ByteSwap | Fmt::I64ByteSwap | Fmt::F64ByteSwap => (false, true),
+        Fmt::U64FullSwap | Fmt::I64FullSwap | Fmt::F64FullSwap => (true, true),
+        _ => (false, false),
+    };
+    if fmt.is_float() {
+        let bits: u64 = if matches!(
+            fmt,
+            Fmt::F64 | Fmt::F64WordSwap | Fmt::F64ByteSwap | Fmt::F64FullSwap
+        ) {
+            rawf.to_bits()
+        } else {
+            (rawf as f32).to_bits() as u64
+        };
+        let mut w: Vec<u16> = (0..regs)
+            .rev()
+            .map(|i| ((bits >> (16 * i)) & 0xFFFF) as u16)
+            .collect();
+        if byte_swap {
+            for x in &mut w {
+                *x = swap16(*x);
+            }
         }
+        if word_swap {
+            w.reverse();
+        }
+        w
     } else {
         // знаковые форматы сохраняют знак через дополнительный код
         let bits: u64 = match fmt {
-            Fmt::I32 => (rawf.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32) as u32 as u64,
-            Fmt::I64 => (rawf.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64) as u64,
+            Fmt::I32 | Fmt::I32Cdab | Fmt::I32Badc | Fmt::I32Dcba => {
+                (rawf.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32) as u32 as u64
+            }
+            Fmt::I64 | Fmt::I64WordSwap | Fmt::I64ByteSwap | Fmt::I64FullSwap => {
+                (rawf.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64) as u64
+            }
             _ => rawf.round().clamp(0.0, u64::MAX as f64) as u64,
         };
-        (0..regs).rev().map(|i| ((bits >> (16 * i)) & 0xFFFF) as u16).collect()
+        let mut w: Vec<u16> = (0..regs)
+            .rev()
+            .map(|i| ((bits >> (16 * i)) & 0xFFFF) as u16)
+            .collect();
+        if byte_swap {
+            for x in &mut w {
+                *x = swap16(*x);
+            }
+        }
+        if word_swap {
+            w.reverse();
+        }
+        w
     }
 }
 
@@ -753,6 +792,30 @@ mod tests {
         assert_eq!(encode_word(13330.0, Fmt::U16Swapped), 0x1234); // 13330 = 0x3412
         assert_eq!(encode_word(70000.0, Fmt::U16), 65535, "насыщение вместо переполнения");
         assert_eq!(encode_word(3.6, Fmt::U16), 4, "округление");
+        // i16_swapped: -5 = 0xFFFB -> 0xFBFF
+        assert_eq!(encode_word(-5.0, Fmt::I16Swapped), 0xFBFF);
+    }
+
+    #[test]
+    fn encode_words_mbmap_orders() {
+        // 100 = 0x0064: ABCD [0x0000, 0x0064]
+        assert_eq!(encode_words(100.0, Fmt::U32Cdab, 2), vec![0x64, 0]); // слова наоборот
+        assert_eq!(encode_words(100.0, Fmt::U32Badc, 2), vec![0, 0x6400]); // байты в словах
+        assert_eq!(encode_words(100.0, Fmt::U32Dcba, 2), vec![0x6400, 0]); // всё наоборот
+        assert_eq!(encode_words(-1.0, Fmt::I32Cdab, 2), vec![0xFFFF, 0xFFFF]);
+        // полный реверс f64 self-обратим: кодируем и декодируем назад
+        let w = encode_words(1.5, Fmt::F64FullSwap, 4);
+        assert_eq!(w, vec![0, 0, 0, 0xF83F]); // 1.5 = 0x3FF8000000000000
+        assert_eq!(
+            mb_engine::format::decode(&w, Fmt::F64FullSwap),
+            vec![1.5],
+            "encode/decode взаимно обратны"
+        );
+        let w = encode_words(100_000.0, Fmt::U64WordSwap, 4);
+        assert_eq!(
+            mb_engine::format::decode(&w, Fmt::U64WordSwap),
+            vec![100_000.0]
+        );
     }
 
     #[test]

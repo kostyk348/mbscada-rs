@@ -36,14 +36,72 @@ pub enum Fmt {
     I64,
     /// 64-bit float over four registers ABCD.
     F64,
+    // --- mbmap byte/word orders (mbmap spec §6) -----------------------------
+    // 32-bit: the four F32 letter names carry over (letters are the bytes of
+    // the 32-bit value). 64-bit: word_order=little reverses the whole
+    // four-register sequence and byte_order=little swaps the bytes inside
+    // each register, so the letter names would lie — semantic names instead.
+    /// Byte-swapped i16, mirror of U16Swapped for signed values.
+    I16Swapped,
+    /// 32-bit unsigned, words swapped (CDAB): mbmap word_order=little.
+    U32Cdab,
+    /// 32-bit unsigned, bytes swapped per word (BADC): mbmap byte_order=little.
+    U32Badc,
+    /// 32-bit unsigned, fully reversed (DCBA): both orders little.
+    U32Dcba,
+    /// 32-bit signed, words swapped (CDAB).
+    I32Cdab,
+    /// 32-bit signed, bytes swapped per word (BADC).
+    I32Badc,
+    /// 32-bit signed, fully reversed (DCBA).
+    I32Dcba,
+    /// 64-bit unsigned, register sequence reversed (mbmap word_order=little).
+    U64WordSwap,
+    /// 64-bit unsigned, bytes swapped inside each register (byte_order=little).
+    U64ByteSwap,
+    /// 64-bit unsigned, both orders little (full little-endian).
+    U64FullSwap,
+    /// 64-bit signed, register sequence reversed.
+    I64WordSwap,
+    /// 64-bit signed, bytes swapped inside each register.
+    I64ByteSwap,
+    /// 64-bit signed, both orders little.
+    I64FullSwap,
+    /// 64-bit float, register sequence reversed.
+    F64WordSwap,
+    /// 64-bit float, bytes swapped inside each register.
+    F64ByteSwap,
+    /// 64-bit float, both orders little.
+    F64FullSwap,
+    /// Two ASCII chars per register, low byte first (mbmap string byte_order=little).
+    Ascii16Swapped,
 }
 
 impl Fmt {
     /// Number of 16-bit registers consumed per displayed value.
     pub fn regs_per_value(self) -> usize {
         match self {
-            Fmt::U64 | Fmt::I64 | Fmt::F64 => 4,
-            Fmt::U32 | Fmt::I32 | Fmt::Hex32 => 2,
+            Fmt::U64
+            | Fmt::I64
+            | Fmt::F64
+            | Fmt::U64WordSwap
+            | Fmt::U64ByteSwap
+            | Fmt::U64FullSwap
+            | Fmt::I64WordSwap
+            | Fmt::I64ByteSwap
+            | Fmt::I64FullSwap
+            | Fmt::F64WordSwap
+            | Fmt::F64ByteSwap
+            | Fmt::F64FullSwap => 4,
+            Fmt::U32
+            | Fmt::I32
+            | Fmt::Hex32
+            | Fmt::U32Cdab
+            | Fmt::U32Badc
+            | Fmt::U32Dcba
+            | Fmt::I32Cdab
+            | Fmt::I32Badc
+            | Fmt::I32Dcba => 2,
             Fmt::F32Abcd | Fmt::F32Cdab | Fmt::F32Badc | Fmt::F32Dcba => 2,
             _ => 1,
         }
@@ -52,7 +110,14 @@ impl Fmt {
     pub fn is_float(self) -> bool {
         matches!(
             self,
-            Fmt::F32Abcd | Fmt::F32Cdab | Fmt::F32Badc | Fmt::F32Dcba | Fmt::F64
+            Fmt::F32Abcd
+                | Fmt::F32Cdab
+                | Fmt::F32Badc
+                | Fmt::F32Dcba
+                | Fmt::F64
+                | Fmt::F64WordSwap
+                | Fmt::F64ByteSwap
+                | Fmt::F64FullSwap
         )
     }
 }
@@ -63,20 +128,74 @@ fn swap16(x: u16) -> u32 {
 
 fn word_order(a: u16, b: u16, fmt: Fmt) -> u32 {
     match fmt {
-        Fmt::F32Abcd => ((a as u32) << 16) | b as u32,
-        Fmt::F32Cdab => ((b as u32) << 16) | a as u32,
-        Fmt::F32Badc => (swap16(a) << 16) | swap16(b),
-        Fmt::F32Dcba => (swap16(b) << 16) | swap16(a),
+        Fmt::F32Cdab | Fmt::U32Cdab | Fmt::I32Cdab => ((b as u32) << 16) | a as u32,
+        Fmt::F32Badc | Fmt::U32Badc | Fmt::I32Badc => (swap16(a) << 16) | swap16(b),
+        Fmt::F32Dcba | Fmt::U32Dcba | Fmt::I32Dcba => (swap16(b) << 16) | swap16(a),
         _ => ((a as u32) << 16) | b as u32,
+    }
+}
+
+/// Assemble four registers into a 64-bit ABCD value after the mbmap byte/word
+/// order permutations (mbmap spec §6): byte_order=little swaps the bytes of
+/// each register, word_order=little reverses the whole register sequence.
+/// Both permutations are involutions, so encoding is the same rearrangement.
+fn bits64_of(regs: [u16; 4], word_swap: bool, byte_swap: bool) -> u64 {
+    let mut w = regs;
+    if byte_swap {
+        for x in &mut w {
+            *x = swap16(*x) as u16;
+        }
+    }
+    if word_swap {
+        w.reverse();
+    }
+    ((w[0] as u64) << 48) | ((w[1] as u64) << 32) | ((w[2] as u64) << 16) | (w[3] as u64)
+}
+
+/// True when the fmt reverses the register sequence (mbmap word_order=little).
+fn word_swapped(fmt: Fmt) -> bool {
+    matches!(
+        fmt,
+        Fmt::U64WordSwap
+            | Fmt::I64WordSwap
+            | Fmt::F64WordSwap
+            | Fmt::U64FullSwap
+            | Fmt::I64FullSwap
+            | Fmt::F64FullSwap
+    )
+}
+
+/// True when the fmt swaps the bytes inside each register (byte_order=little).
+fn byte_swapped(fmt: Fmt) -> bool {
+    matches!(
+        fmt,
+        Fmt::U64ByteSwap
+            | Fmt::I64ByteSwap
+            | Fmt::F64ByteSwap
+            | Fmt::U64FullSwap
+            | Fmt::I64FullSwap
+            | Fmt::F64FullSwap
+    )
+}
+
+/// Interpret assembled 64-bit bits according to the 64-bit fmt family.
+fn value64(bits: u64, fmt: Fmt) -> f64 {
+    match fmt {
+        Fmt::F64 | Fmt::F64WordSwap | Fmt::F64ByteSwap | Fmt::F64FullSwap => f64::from_bits(bits),
+        Fmt::I64 | Fmt::I64WordSwap | Fmt::I64ByteSwap | Fmt::I64FullSwap => bits as i64 as f64,
+        _ => bits as f64,
     }
 }
 
 /// Decode raw registers into numeric values according to `fmt`.
 pub fn decode(regs: &[u16], fmt: Fmt) -> Vec<f64> {
     match fmt {
-        Fmt::U16 | Fmt::Hex | Fmt::Bin | Fmt::Ascii16 => regs.iter().map(|r| *r as f64).collect(),
+        Fmt::U16 | Fmt::Hex | Fmt::Bin | Fmt::Ascii16 | Fmt::Ascii16Swapped => {
+            regs.iter().map(|r| *r as f64).collect()
+        }
         Fmt::I16 => regs.iter().map(|r| *r as i16 as f64).collect(),
         Fmt::U16Swapped => regs.iter().map(|r| swap16(*r) as f64).collect(),
+        Fmt::I16Swapped => regs.iter().map(|r| swap16(*r) as u16 as i16 as f64).collect(),
         Fmt::F32Abcd | Fmt::F32Cdab | Fmt::F32Badc | Fmt::F32Dcba => regs
             .chunks_exact(2)
             .map(|c| f32::from_bits(word_order(c[0], c[1], fmt)) as f64)
@@ -89,18 +208,33 @@ pub fn decode(regs: &[u16], fmt: Fmt) -> Vec<f64> {
             .chunks_exact(2)
             .map(|c| word_order(c[0], c[1], Fmt::F32Abcd) as i32 as f64)
             .collect(),
+        Fmt::U32Cdab | Fmt::U32Badc | Fmt::U32Dcba => regs
+            .chunks_exact(2)
+            .map(|c| word_order(c[0], c[1], fmt) as f64)
+            .collect(),
+        Fmt::I32Cdab | Fmt::I32Badc | Fmt::I32Dcba => regs
+            .chunks_exact(2)
+            .map(|c| word_order(c[0], c[1], fmt) as u32 as i32 as f64)
+            .collect(),
         Fmt::U64 | Fmt::I64 | Fmt::F64 => regs
             .chunks_exact(4)
+            .map(|c| value64(bits64_of([c[0], c[1], c[2], c[3]], false, false), fmt))
+            .collect(),
+        Fmt::U64WordSwap
+        | Fmt::U64ByteSwap
+        | Fmt::U64FullSwap
+        | Fmt::I64WordSwap
+        | Fmt::I64ByteSwap
+        | Fmt::I64FullSwap
+        | Fmt::F64WordSwap
+        | Fmt::F64ByteSwap
+        | Fmt::F64FullSwap => regs
+            .chunks_exact(4)
             .map(|c| {
-                let bits = ((c[0] as u64) << 48)
-                    | ((c[1] as u64) << 32)
-                    | ((c[2] as u64) << 16)
-                    | (c[3] as u64);
-                match fmt {
-                    Fmt::F64 => f64::from_bits(bits),
-                    Fmt::I64 => bits as i64 as f64,
-                    _ => bits as f64,
-                }
+                value64(
+                    bits64_of([c[0], c[1], c[2], c[3]], word_swapped(fmt), byte_swapped(fmt)),
+                    fmt,
+                )
             })
             .collect(),
     }
@@ -119,7 +253,12 @@ pub fn display(raw: u16, value: f64, fmt: Fmt, mult: f64, div: f64, offset: f64)
             let lo = (raw & 0xFF) as u8 as char;
             format!("{hi}{lo}")
         }
-        Fmt::U16 | Fmt::I16 | Fmt::U16Swapped => {
+        Fmt::Ascii16Swapped => {
+            let hi = (raw >> 8) as u8 as char;
+            let lo = (raw & 0xFF) as u8 as char;
+            format!("{lo}{hi}")
+        }
+        Fmt::U16 | Fmt::I16 | Fmt::U16Swapped | Fmt::I16Swapped => {
             if scaled.fract() == 0.0 {
                 format!("{}", scaled as i64)
             } else {
@@ -127,9 +266,24 @@ pub fn display(raw: u16, value: f64, fmt: Fmt, mult: f64, div: f64, offset: f64)
             }
         }
         Fmt::F32Abcd | Fmt::F32Cdab | Fmt::F32Badc | Fmt::F32Dcba => format!("{scaled:.3}"),
-        Fmt::F64 => format!("{scaled:.5}"),
-        Fmt::U32 | Fmt::I32 | Fmt::I64 => format!("{}", scaled as i64),
-        Fmt::U64 => format!("{}", scaled as u64),
+        Fmt::F64 | Fmt::F64WordSwap | Fmt::F64ByteSwap | Fmt::F64FullSwap => {
+            format!("{scaled:.5}")
+        }
+        Fmt::U32
+        | Fmt::I32
+        | Fmt::I64
+        | Fmt::U32Cdab
+        | Fmt::U32Badc
+        | Fmt::U32Dcba
+        | Fmt::I32Cdab
+        | Fmt::I32Badc
+        | Fmt::I32Dcba
+        | Fmt::I64WordSwap
+        | Fmt::I64ByteSwap
+        | Fmt::I64FullSwap => format!("{}", scaled as i64),
+        Fmt::U64 | Fmt::U64WordSwap | Fmt::U64ByteSwap | Fmt::U64FullSwap => {
+            format!("{}", scaled as u64)
+        }
     }
 }
 
@@ -198,5 +352,44 @@ mod tests {
         // f64: 1.0 = 0x3FF0000000000000 -> words 0x3FF0,0,0,0
         assert_eq!(decode(&[0x3FF0, 0, 0, 0], Fmt::F64), vec![1.0]);
         assert_eq!(display(0x3FF0, 1.0, Fmt::F64, 1.0, 1.0, 0.0), "1.00000");
+    }
+
+    #[test]
+    fn swapped_i16_and_ascii() {
+        // i16 swapped: swap16(0xFFFE) = 0xFEFF = 65279 -> -257 signed
+        assert_eq!(decode(&[0xFFFE], Fmt::I16Swapped), vec![-257.0]);
+        assert_eq!(decode(&[0x3412], Fmt::I16Swapped), vec![0x1234i16 as f64]);
+        // ascii16 swapped: low byte first -> "BA"
+        assert_eq!(
+            display(0x4142, 0x4142 as f64, Fmt::Ascii16Swapped, 1.0, 1.0, 0.0),
+            "BA"
+        );
+    }
+
+    #[test]
+    fn u32_i32_orders_match_spec() {
+        // mbmap spec §6 wire table for 0x0A0B0C0D
+        assert_eq!(decode(&[0x0A0B, 0x0C0D], Fmt::U32Cdab), vec![0x0C0D0A0Bu32 as f64]);
+        assert_eq!(decode(&[0x0B0A, 0x0D0C], Fmt::U32Badc), vec![0x0A0B0C0Du32 as f64]);
+        assert_eq!(decode(&[0x0D0C, 0x0B0A], Fmt::U32Dcba), vec![0x0A0B0C0Du32 as f64]);
+        assert_eq!(decode(&[0xFFFF, 0xFFFF], Fmt::I32Cdab), vec![-1.0]);
+        assert_eq!(decode(&[0x0A0B, 0x0C0D], Fmt::I32Badc), vec![0x0B0A0D0Cu32 as i32 as f64]);
+    }
+
+    #[test]
+    fn u64_i64_f64_orders() {
+        // word swap reverses the four registers as a whole (spec §6)
+        assert_eq!(
+            decode(&[0x0001, 0x0203, 0x0405, 0x0607], Fmt::U64WordSwap),
+            vec![0x0607040502030001u64 as f64]
+        );
+        // byte swap flips bytes inside each register
+        assert_eq!(decode(&[0, 0, 0, 0xFF00], Fmt::U64ByteSwap), vec![255.0]);
+        // full swap (both little): 1.0 arrives as [0xF03F swapped low words...]
+        assert_eq!(decode(&[0, 0, 0, 0xF03F], Fmt::F64FullSwap), vec![1.0]);
+        assert_eq!(decode(&[0xFFFF; 4], Fmt::I64FullSwap), vec![-1.0]);
+        assert_eq!(Fmt::F64WordSwap.regs_per_value(), 4);
+        assert!(Fmt::F64FullSwap.is_float());
+        assert!(!Fmt::U64ByteSwap.is_float());
     }
 }

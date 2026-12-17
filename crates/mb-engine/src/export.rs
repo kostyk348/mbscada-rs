@@ -87,10 +87,12 @@ fn poll_to_table(p: &Poll) -> Table {
 }
 
 /// The `fmt16` code Modbus Poll uses for a display format family.
+/// Порядки байт/слов из mbmap попадают в ближайшую семью: сам `.mbp`
+/// перестановку байт не хранит (как и раньше для F32BADC/DCBA).
 fn fmt16_for(fmt: Fmt) -> u32 {
     match fmt {
-        Fmt::I16 => 5,
-        Fmt::I32 => 7,
+        Fmt::I16 | Fmt::I16Swapped => 5,
+        Fmt::I32 | Fmt::I32Cdab | Fmt::I32Badc | Fmt::I32Dcba => 7,
         Fmt::F32Abcd | Fmt::F32Cdab | Fmt::F32Badc | Fmt::F32Dcba => 8,
         _ => 0,
     }
