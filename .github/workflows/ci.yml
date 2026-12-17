@@ -68,7 +68,8 @@ jobs:
           ! grep -qE '\?\?' crates/mb-wasm/pkg/mb_wasm.js
           ! grep -q 'import.meta' crates/mb-wasm/pkg/mb_wasm.js
       - name: smoke-тест в Node
-        run: node -e "
+        run: |
+          node -e "
           const M = require('./crates/mb-wasm/pkg-node/mb_wasm.js');
           const deg = String.fromCharCode(0xB0);
           const m = JSON.parse(M.import_mbmap(JSON.stringify({mbmap:2, registers:[
@@ -80,4 +81,4 @@ jobs:
           if (req[7] !== 3) throw new Error('mbap');
           if (M.eval_expr('max(1,2) + p1', '{\"p1\": 7}') !== 9) throw new Error('expr');
           console.log('wasm smoke: OK, версия', M.version());
-        "
+          "
