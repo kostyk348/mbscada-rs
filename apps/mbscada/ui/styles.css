@@ -98,7 +98,8 @@ td svg.ic, .item svg.ic, .sub svg.ic, .hint svg.ic { vertical-align: -3px; }
 
 /* ---------------------------------------------------------------- topbar --
    это тулбар приложения, не «шапка сайта»: компактные группы, сепараторы */
-.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; row-gap: 4px;
+  flex-wrap: wrap; /* при узком окне .actions целиком уходит на вторую строку */
   background: var(--topbar-bg, var(--layer)); border-bottom: 1px solid var(--line); }
 .brand { font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
 .brand span { color: var(--accent); }
@@ -109,8 +110,12 @@ td svg.ic, .item svg.ic, .sub svg.ic, .hint svg.ic { vertical-align: -3px; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .chip .dot.on { background: var(--ok); }
 .chip .dot.err { background: var(--crit); }
-.actions { margin-left: auto; display: flex; gap: 5px; align-items: center; }
-.actions .sep { width: 1px; align-self: stretch; margin: 2px 3px; background: var(--line-strong); }
+.actions { margin-left: auto; display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+.actions button { padding-left: 8px; padding-right: 8px; }
+.actions .sep { width: 1px; align-self: stretch; margin: 2px 2px; background: var(--line-strong); }
+/* три селекта тулбара: компактнее базовой кнопки, иначе «Импорт папки…»
+   не влезает в дефолтное окно 1440 (v1.17.1) */
+.topbar select.addrmode { font-size: 11.5px; padding: 2px 5px; max-width: 190px; }
 .addrmode { background: var(--field-bg); color: var(--text); border: 1px solid var(--line-strong);
   border-radius: var(--r-md); padding: 3px 6px; font: inherit; }
 
