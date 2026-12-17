@@ -11,3 +11,7 @@ pki/
 
 # Tauri-generated capabilities/schemas (rebuilt on every cargo build)
 apps/mbscada/src-tauri/gen/schemas/
+
+# core dumps (crashed test hosts) must never land in the repo
+
+core

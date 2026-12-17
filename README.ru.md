@@ -253,8 +253,16 @@ cargo tauri build
 │  mb-sim      симулятор ведомого, банк slave (+ пример demo_server) │
 │  mb-opc      сервер OPC UA: project JSON → opc.tcp, запись назад   │
 │  mb-mqtt     минимальный издатель MQTT 3.1.1 (только изменения)    │
+│  mb-wasm     HMI в браузере: логика движка как wasm32 (импорт,     │
+│              кодек, mbmap, expr, PDU) — на XP через Firefox 52 ESR │
 └────────────────────────────────────────────────────────────────────┘
 ```
+
+Браузерная сборка (`crates/mb-wasm` + `apps/mb-wasm-demo`) — одна самодостаточная
+HTML-страница с движком внутри: импорт `.mbp`/`.mbw`/`.mbmap.json`, декод регистров во
+всех порядках байт/слов, опрос шлюза Modbus по WebSocket (бинарные MBAP-кадры). Без
+установки вообще — детали в [docs/mb-wasm.md](docs/mb-wasm.md); она же открывает путь
+к старым машинам (XP — Firefox 52 ESR), см. [docs/legacy-windows-compat.md](docs/legacy-windows-compat.md).
 
 ## 🗺 Дорожная карта
 

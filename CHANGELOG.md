@@ -11,7 +11,36 @@ and commit dates — nothing is back-filled from memory.
 
 ## [Unreleased]
 
-Ничего после v1.15.0.
+Ничего после v1.16.0.
+
+## [1.16.0] — 2026-12-17
+
+### Added
+
+- **mb-wasm: движок в браузере** (f8f9a6fc) — `crates/mb-wasm` собирает логику `mb-engine`
+  в `wasm32-unknown-unknown` без нативных транспортов:
+  * импорт `.mbp`/`.mbw`/`.mbmap.json`, полный кодек регистров (все порядки байт/слов
+    v1.15), отображение с масштабом, вычисляемые теги (`expr`) и кодек PDU/MBAP из
+    `mb-proto` для опроса через WebSocket (бинарные кадры);
+  * тонкие обёртки над `*_impl`-функциями, 6 host-юнит-тестов; фича-гейт `native`
+    (по умолчанию) отделяет serialport/MQTT/транспорты от чистой логики;
+  * `apps/mb-wasm-demo` + `scripts/build_wasm_demo.py` — одна самодостаточная HTML-страница
+    (~390 КБ: glue + base64 wasm) с симулятором, импортом файлов и WS-режимом;
+    JS только ES6, wasm — базовый MVP: **работает на Windows XP в Firefox 52 ESR**
+    (Chrome на XP wasm не умеет — страница сообщает об этом);
+  * поймана и задокументирована ловушка рантайма wasm-bindgen 0.2.88 на новом rustc
+    (много-байтовые строки в пути передачи): тест-регрессия
+    `mbmap_import_with_multibyte_unit` + переход на 0.2.130; CI проверяет glue на
+    отсутствие `?.`/`??`/`import.meta` (ES6-совместимость для FF52);
+  * `ci.yml` — job `wasm` (сборка обоих таргетов, lint glue, смоук в Node);
+    `release.yml` — артефакт `mbSCADA_<ver>_wasm.zip` (pkg + демо-страница);
+  * `docs/mb-wasm.md` — архитектура, сборка, протокол WS-MBAP, ограничения;
+    README (ru/en) — крейт в схеме архитектуры и раздел про браузерную сборку.
+
+### Notes
+
+- Старые Windows: браузерная сборка закрывает сценарий «терминал на XP/Win7 без установки»
+  из [docs/legacy-windows-compat.md](docs/legacy-windows-compat.md) (v1.15.0).
 
 ## [1.15.0] — 2026-12-17
 

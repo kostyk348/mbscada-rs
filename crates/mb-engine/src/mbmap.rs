@@ -23,6 +23,7 @@
 
 use crate::format::Fmt;
 use crate::model::Poll;
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -32,7 +33,8 @@ const MAX_REGS: u32 = 125;
 const MAX_BITS: u32 = 2000;
 
 /// What an mbmap file turned into.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub struct MbmapPolls {
     pub vendor: String,
     pub model: String,

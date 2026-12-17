@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<!-- mbSCADA WASM demo: движок mb-engine в браузере (wasm32).
+     Собирается scripts/build_wasm_demo.py: подставляет glue и base64-wasm.
+     Совместимый JS: только ES6 (Firefox 52 ESR / Windows XP). -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mbSCADA WASM — движок в браузере</title>
+<style>
+  :root { --ink:#0f2233; --dim:#66707a; --acc:#1b6b7a; --line:#d7e2e6; --bg:#f4f8f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Georgia, 'Times New Roman', serif; color: var(--ink);
+         background: var(--bg); font-size: clamp(15px, 2.6vw, 17px); }
+  header { background: var(--ink); color: #fff; padding: clamp(16px, 4vw, 36px) clamp(16px, 4vw, 40px); }
+  header h1 { margin: 0 0 6px; font-size: clamp(20px, 5vw, 30px); }
+  header p { margin: 0; color: #b9c4cc; font-size: clamp(13px, 2.6vw, 15px); }
+  main { max-width: 960px; margin: 0 auto; padding: clamp(12px, 3vw, 28px) clamp(12px, 3vw, 24px); }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px;
+            padding: clamp(12px, 3vw, 22px); margin: 0 0 clamp(14px, 3vw, 22px); }
+  h2 { margin: 0 0 10px; font-size: clamp(17px, 3.6vw, 21px); color: var(--acc); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { background: var(--acc); color: #fff; border: 0; border-radius: 8px;
+           padding: 9px 16px; font-size: clamp(14px, 2.8vw, 15px); cursor: pointer; }
+  button:active { transform: translateY(1px); }
+  input[type=text] { flex: 1 1 220px; min-width: 0; padding: 9px 12px; border: 1px solid var(--line);
+                     border-radius: 8px; font: inherit; }
+  .status { font-size: 13px; color: var(--dim); }
+  .ok { color: #1c7a3d; } .bad { color: #a33; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 7px 10px; text-align: left; white-space: nowrap; }
+  th { background: var(--acc); color: #fff; font-weight: bold; }
+  tr:nth-child(even) td { background: #eef4f6; }
+  td.num { font-family: 'Courier New', monospace; }
+  .bits span { display: inline-block; margin: 0 4px 2px 0; padding: 1px 7px; border-radius: 9px;
+               background: #e3ecef; font-size: 12px; }
+  .bits span.on { background: var(--acc); color: #fff; }
+  .warn { font-size: 13px; color: #8a6d1a; background: #faf3dd; border-radius: 8px; padding: 8px 12px; }
+  footer { text-align: center; color: var(--dim); font-size: 13px; padding: 10px 0 26px; }
+  @media (max-width: 640px) { th, td { padding: 6px 7px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>mbSCADA — WASM</h1>
+  <p>Движок mb-engine в браузере: тот же Rust-код, что и в настольном приложении (v<span id="ver">…</span>)</p>
+</header>
+<main>
+
+<section>
+  <h2>Статус</h2>
+  <div class="status" id="status">Загрузка wasm…</div>
+  <div class="status">Браузер: <span id="browser">…</span>. WASM доступен на Windows XP только в Firefox 52 ESR; на современных системах — в любом браузере.</div>
+</section>
+
+<section>
+  <h2>Демо-устройство (симуляция)</h2>
+  <div class="row">
+    <button id="demoBtn">Загрузить демо-карту mbmap</button>
+    <label><input type="checkbox" id="liveOn" checked> обновление</label>
+  </div>
+  <p class="status">Карта с f32 (big/big), u16-swapped, битом-реле — читается тем же импортом mbmap, что и на десктопе.</p>
+</section>
+
+<section>
+  <h2>Импорт файлов</h2>
+  <div class="row"><input type="file" id="fileIn" multiple></div>
+  <div class="status">Поддерживаются .mbmap.json (v2), .mbp, .mbw — файлы уходят в wasm, разбор в Rust.</div>
+  <div id="importWarn" style="margin-top:8px"></div>
+</section>
+
+<section>
+  <h2>WebSocket-устройство</h2>
+  <div class="row">
+    <input type="text" id="wsUrl" value="ws://127.0.0.1:8642" spellcheck="false">
+    <button id="wsBtn">Подключить</button>
+  </div>
+  <div class="status">Бинарный WebSocket → MBAP-кадры собирает wasm (build_read_request / parse_response_frame). Мост WS↔TCP к устройству — на вашей стороне.</div>
+</section>
+
+<section>
+  <h2>Опросы</h2>
+  <div class="scroll"><table id="tbl"><thead><tr>
+    <th>Опрос</th><th>FC</th><th>Адрес</th><th>Сырое</th><th>Значение</th><th>Ед.</th><th>Биты</th>
+  </tr></thead><tbody id="tb"><tr><td colspan="7" class="status">пусто — загрузите демо или файл</td></tr></tbody></table></div>
+</section>
+
+</main>
+<footer>mbSCADA · crates/mb-wasm · движок в wasm32, интерфейс без сборщиков</footer>
+
+<script>/*__GLUE__*/</script>
+<script>
+"use strict";
+/* ── wasm: base64 → ArrayBuffer → wasm_bindgen(bytes) ───────────────── */
+var WASM_B64 = "__WASM_B64__";
+var polls = [], bitNames = [], demoOn = false, ws = null, wsReqSeq = 1;
+var pending = {}; // transaction → poll
+
+function b64ToBytes(b64) {
+  var bin = atob(b64), out = new Uint8Array(bin.length), i;
+  for (i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function hex4(w) { return ("000" + (w & 0xffff).toString(16).toUpperCase()).slice(-4); }
+function fmtRegs(f) {
+  if (f === "u64" || f === "i64" || f === "f64") return 4;
+  if (f.indexOf("u64_") === 0 || f.indexOf("i64_") === 0 || f.indexOf("f64_") === 0) return 4;
+  if (f === "u32" || f === "i32" || f === "hex32") return 2;
+  if (f.indexOf("u32_") === 0 || f.indexOf("i32_") === 0 || f.indexOf("f32") === 0) return 2;
+  return 1;
+}
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function setStatus(text, cls) {
+  document.getElementById("status").innerHTML = '<span class="' + (cls || "") + '">' + esc(text) + "</span>";
+}
+
+/* ── таблица: значения считает wasm (decode_regs + display_value) ───── */
+function render() {
+  var tb = document.getElementById("tb"), html = "", i, j, p, step, rows, addr, k;
+  if (!polls.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="status">пусто — загрузите демо или файл</td></tr>';
+    return;
+  }
+  for (i = 0; i < polls.length; i++) {
+    p = polls[i];
+    step = fmtRegs(p.fmt);
+    rows = Math.floor(p.qty / step);
+    for (j = 0; j < rows; j++) {
+      addr = p.raw_start + j * step;
+      var rel = addr - p.raw_start;
+      var slice = p.regs ? p.regs.slice(rel, rel + step) : null;
+      var rawTxt = "—", valTxt = "—";
+      if (slice && slice.length === step) {
+        rawTxt = slice.map(hex4).join(" ");
+        try {
+          var vals = JSON.parse(wasm_bindgen.decode_regs(slice, p.fmt));
+          valTxt = wasm_bindgen.display_value(slice[0], vals[0] || 0, p.fmt, p.mult || 1, p.div || 1, p.offset || 0);
+        } catch (e) { valTxt = "?"; }
+      }
+      html += "<tr><td>" + esc(p.labels[addr] || p.name) + "</td>";
+      html += "<td>" + (p.func < 10 ? "0" + p.func : p.func) + "</td>";
+      html += "<td class='num'>" + addr + "</td>";
+      html += "<td class='num'>" + rawTxt + "</td>";
+      html += "<td class='num'>" + valTxt + "</td>";
+      html += "<td>" + esc(p.unit || "") + "</td>";
+      html += "<td class='bits'>" + bitsHtml(addr) + "</td></tr>";
+    }
+  }
+  tb.innerHTML = html;
+}
+function bitsHtml(addr) {
+  var out = "", i, b;
+  for (i = 0; i < bitNames.length; i++) {
+    b = bitNames[i];
+    if (b[1] !== addr) continue;
+    var on = false, p, rel;
+    for (p = 0; p < polls.length; p++) {
+      if (!polls[p].regs) continue;
+      rel = addr - polls[p].raw_start;
+      if (rel >= 0 && rel < polls[p].regs.length) on = ((polls[p].regs[rel] >> b[2]) & 1) === 1;
+    }
+    out += '<span class="' + (on ? "on" : "") + '" title="бит ' + b[2] + '">' + esc(b[3]) + (on ? " ●" : "") + "</span>";
+  }
+  return out;
+}
+
+/* ── генерация демо-значений (сырые слова) ──────────────────────────── */
+function f32Words(f) {
+  var dv = new DataView(new ArrayBuffer(4));
+  dv.setFloat32(0, Math.fround(f));
+  return [dv.getUint16(0), dv.getUint16(2)];
+}
+function tick() {
+  if (!demoOn || !polls.length) return;
+  var t = Date.now() / 1000, i, p, w, u, word, j, b;
+  for (i = 0; i < polls.length; i++) {
+    p = polls[i];
+    if (p.func > 2 && p.fmt === "f32_abcd") {
+      p.regs = f32Words(20 + 10 * Math.sin(t / 7 + p.raw_start) + (p.raw_start % 3));
+    } else if (p.func > 2 && p.fmt === "u16_swapped") {
+      u = 55 + Math.round(20 * Math.sin(t / 3 + p.raw_start));
+      p.regs = [((u << 8) | (u >> 8)) & 0xffff];
+    } else if (p.func > 2 && p.fmt === "u16") {
+      word = 0;
+      for (j = 0; j < bitNames.length; j++) {
+        b = bitNames[j];
+        if (b[1] === p.raw_start && Math.sin(t / 2 + b[2]) > 0) word |= (1 << b[2]);
+      }
+      p.regs = [word];
+    }
+  }
+  render();
+}
+
+/* ── демо-карта mbmap ───────────────────────────────────────────────── */
+var DEMO_MAP = '{"mbmap":2,"vendor":"mbSCADA","model":"Demo Device","unit_id":1,"port":502,' +
+  '"registers":[' +
+  '{"name":"Temperature","group":"Measurements","area":"holding","address":0,"type":"float32","unit":"°C"},' +
+  '{"name":"Setpoint","group":"Measurements","area":"holding","address":2,"type":"uint16","byte_order":"little","unit":"%"},' +
+  '{"name":"Humidity","group":"Measurements","area":"holding","address":3,"type":"float32","unit":"%"},' +
+  '{"name":"Relay state","group":"Status","area":"holding","address":10,"type":"bool","bit":3}' +
+  ']}';
+
+function loadDemo() {
+  try {
+    var m = JSON.parse(wasm_bindgen.import_mbmap(DEMO_MAP, "demo", 1));
+    demoOn = liveBox.checked;
+    polls = m.polls; bitNames = m.bit_names || [];
+    for (var i = 0; i < polls.length; i++) polls[i].regs = null;
+    tick();
+  } catch (e) { setStatus("Ошибка импорта демо-карты: " + e, "bad"); }
+}
+var demoBtn = document.getElementById("demoBtn");
+demoBtn.onclick = loadDemo;
+var liveBox = document.getElementById("liveOn");
+liveBox.onchange = function () { demoOn = liveBox.checked; };
+setInterval(tick, 700);
+
+/* ── импорт файлов ──────────────────────────────────────────────────── */
+document.getElementById("fileIn").onchange = function (ev) {
+  var files = ev.target.files, i, done = 0, loaded = [];
+  if (!files.length) return;
+  demoOn = false;
+  for (i = 0; i < files.length; i++) readFile(files[i], files.length);
+  function readFile(f, total) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      loaded.push({ name: f.name, data: fr.result });
+      done++;
+      if (done === total) importAll(loaded);
+    };
+    if (f.name.slice(-11) === ".mbmap.json" || f.name.slice(-6) === ".mbmap") fr.readAsText(f);
+    else fr.readAsArrayBuffer(f);
+  }
+  function importAll(list) {
+    polls = []; bitNames = [];
+    var allWarn = [], i, res;
+    for (i = 0; i < list.length; i++) {
+      var f = list[i];
+      try {
+        if (f.data instanceof ArrayBuffer) {
+          var bytes = new Uint8Array(f.data);
+          if (f.name.slice(-4) === ".mbp") {
+            res = JSON.parse(wasm_bindgen.import_mbp(bytes, f.name, f.name.slice(0, -4)));
+            polls.push(res.poll);
+          } else {
+            var w = JSON.parse(wasm_bindgen.import_mbw(bytes, f.name));
+            allWarn.push("workspace " + f.name + ": " + w.host + ":" + w.port + " (" + w.tables.length + " таблиц — файлы .mbp читаются отдельно)");
+            continue;
+          }
+        } else {
+          res = JSON.parse(wasm_bindgen.import_mbmap(String(f.data), f.name, polls.length + 1));
+          polls = polls.concat(res.polls);
+          bitNames = bitNames.concat(res.bit_names || []);
+          allWarn = allWarn.concat(res.warnings || []);
+        }
+      } catch (e) { allWarn.push(f.name + ": " + e); }
+    }
+    document.getElementById("importWarn").innerHTML =
+      allWarn.length ? '<div class="warn">' + esc(allWarn.join("; ")) + "</div>" : "";
+    for (i = 0; i < polls.length; i++) polls[i].regs = null;
+    render();
+  }
+};
+
+/* ── WebSocket-режим: MBAP через бинарные кадры ─────────────────────── */
+var wsBtn = document.getElementById("wsBtn");
+wsBtn.onclick = function () {
+  if (ws) { ws.close(); ws = null; wsBtn.textContent = "Подключить"; return; }
+  var url = document.getElementById("wsUrl").value;
+  try { ws = new WebSocket(url); } catch (e) { setStatus("WebSocket: " + e, "bad"); return; }
+  ws.binaryType = "arraybuffer";
+  wsBtn.textContent = "Отключить";
+  ws.onopen = function () { setStatus("WebSocket: подключён к " + url, "ok"); };
+  ws.onclose = function () { setStatus("WebSocket: отключён"); ws = null; wsBtn.textContent = "Подключить"; };
+  ws.onerror = function () { setStatus("WebSocket: ошибка соединения (нужен мост WS↔TCP к устройству)", "bad"); };
+  ws.onmessage = function (ev) {
+    var r = JSON.parse(wasm_bindgen.parse_response_frame(new Uint8Array(ev.data)));
+    var p = pending[r.transaction];
+    if (p && r.kind === "registers") { p.regs = r.regs; render(); }
+    if (p && r.kind === "bits") { p.regs = r.bits.map(function (x) { return x ? 1 : 0; }); render(); }
+  };
+  setInterval(function () {
+    if (!ws || ws.readyState !== 1 || !polls.length) return;
+    var i, p;
+    for (i = 0; i < polls.length; i++) {
+      p = polls[i];
+      if (p.func !== 1 && p.func !== 2 && p.func !== 3 && p.func !== 4) continue;
+      var txn = wsReqSeq++ & 0xffff;
+      try {
+        pending[txn] = p;
+        ws.send(wasm_bindgen.build_read_request(txn, 1, p.func, p.raw_start, p.qty));
+      } catch (e) { /* в этот цикл — не критично */ }
+    }
+  }, 1000);
+};
+
+/* ── старт ──────────────────────────────────────────────────────────── */
+var ua = navigator.userAgent, isXP = /Windows NT 5/.test(ua);
+document.getElementById("browser").textContent = ua;
+if (typeof WebAssembly === "undefined") {
+  setStatus("WebAssembly недоступен в этом браузере (Chrome до 57 не умел wasm). Возьмите Firefox 52 ESR или современный браузер.", "bad");
+} else {
+  try {
+    wasm_bindgen(b64ToBytes(WASM_B64)).then(function () {
+      document.getElementById("ver").textContent = wasm_bindgen.version();
+      setStatus("Движок загружен: wasm " + wasm_bindgen.version() + (isXP ? " — и это работает на XP (Firefox 52 ESR)" : ""), "ok");
+      loadDemo();
+    }).catch(function (e) { setStatus("Ошибка инициализации wasm: " + e, "bad"); });
+  } catch (e) { setStatus("Ошибка запуска wasm: " + e, "bad"); }
+}
+</script>
+</body>
+</html>

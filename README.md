@@ -263,8 +263,15 @@ Launch `mbSCADA`, «Импорт папки…» your `.mbp` folder and hit **С
 │  mb-sim      slave simulator, multi-slave bank (+ demo_server)     │
 │  mb-opc      OPC UA server: project JSON → opc.tcp, write-back     │
 │  mb-mqtt     minimal MQTT 3.1.1 publisher (change-only, QoS 0)     │
+│  mb-wasm     browser HMI: engine logic as wasm32 (import, codec,   │
+│              mbmap, expr, PDU) — runs on XP via Firefox 52 ESR     │
 └────────────────────────────────────────────────────────────────────┘
 ```
+
+The browser build (`crates/mb-wasm` + `apps/mb-wasm-demo`) is a single self-contained
+HTML page with the engine inside: import `.mbp`/`.mbw`/`.mbmap.json`, decode registers
+with every byte/word order, drive a Modbus gateway over WebSocket (binary MBAP frames).
+No install at all — see [docs/mb-wasm.md](docs/mb-wasm.md).
 
 ## 🗺 Roadmap
 
