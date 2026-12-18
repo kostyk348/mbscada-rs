@@ -1884,9 +1884,16 @@ function endPollEdit() {
 function regLabel(p, addr) {
   return (p.labels && p.labels[String(addr)]) || `${p.name}[${addr}]`;
 }
-function regOptionsHTML() {
+/** Варианты привязки. whole=true — по ОДНОЙ строке на опрос (имя диапазона,
+    бит выбирается в свойствах — п. 2 отзыва v0.2); иначе — по каждому
+    регистру, как раньше. */
+function regOptionsHTML(whole) {
   const opts = [];
   for (const p of cfg.polls) {
+    if (whole) {
+      opts.push(`<option value="${p.id}:${p.start || 0}">${esc(p.name)} — @${p.start || 0}×${p.qty} (${esc(FUNC[p.func] || p.func)})</option>`);
+      continue;
+    }
     const step = stepOf(p.fmt);
     const n = Math.max(1, Math.floor((p.qty || 1) / step));
     for (let i = 0; i < n; i++) {
@@ -1896,6 +1903,12 @@ function regOptionsHTML() {
   }
   return opts.join("");
 }
+/** Для битовых виджетов (лампа/состояние/кнопка) список — по именам
+    диапазонов (п. 2); для остальных — по регистрам. */
+function widgetRegOptionsHTML() {
+  const t0 = $("wType") ? $("wType").value : "";
+  return regOptionsHTML(t0 === "lamp" || t0 === "state" || t0 === "button");
+}
 function fillRegSelects() {
   const sig = cfg.polls.map((p) => `${p.id}:${p.start}:${p.qty}`).join("|") +
     "#" + (cfg.computed || []).map((c) => c.name).join(",");
@@ -1904,11 +1917,13 @@ function fillRegSelects() {
     el.dataset.sig = sig;
     el.innerHTML = regOptionsHTML();
   }
-  // Пикер виджетов дополнительно знает вычисляемые тэги (только чтение).
+  // Пикер виджетов дополнительно знает вычисляемые тэги (только чтение);
+  // состав строк зависит от типа виджета (п. 2).
   const wsel = $("wReg");
-  if (wsel && wsel.dataset.sig !== sig) {
-    wsel.dataset.sig = sig;
-    let html = regOptionsHTML();
+  const wsig = sig + "#" + ($("wType") ? $("wType").value : "");
+  if (wsel && wsel.dataset.sig !== wsig) {
+    wsel.dataset.sig = wsig;
+    let html = widgetRegOptionsHTML();
     if ((cfg.computed || []).length) {
       html += `<optgroup label="${esc(t("watch_group_calc"))}">` +
         cfg.computed.map((c) => `<option value="calc:${esc(c.name)}">∑ ${esc(c.name)}</option>`).join("") +
@@ -2287,8 +2302,77 @@ function wireForms() {
   if (sbs) sbs.onclick = slaveStart;
   const sua = $("slUnitAdd");
   if (sua) sua.onclick = () => slaveUnitAdd();
-  const sra = $("slRangeAdd");
-  if (sra) sra.onclick = () => slaveRangeAdd();
+  // П. 8 (раунд 2): формы списков «Соединения слейва» и «Опросы слейва».
+  const scf = $("slConnForm");
+  if (scf) scf.onsubmit = (e) => {
+    e.preventDefault();
+    const conns = slaveConnsCfg();
+    const g = slaveCfg();
+    const data = {
+      name: $("slConnName").value.trim() || "Слейв",
+      kind: $("slRtu").value,
+      port: Math.max(1, Math.min(65535, Number($("slPort").value) || 10502)),
+      serial: {
+        port: $("slSerPort").value,
+        baud: Number($("slSerBaud").value) || 9600,
+        parity: $("slSerParity").value,
+        data: Number($("slSerData").value) || 8,
+        stop: Number($("slSerStop").value) || 1,
+      },
+    };
+    if (slConnEditing) {
+      Object.assign(slConnEditing, data);
+      g.activeConn = slConnEditing.id;
+      slConnEditing = null;
+    } else {
+      const c = { id: "slc" + Date.now().toString(36), ...data };
+      g.conns = conns.concat([c]);
+      g.activeConn = c.id;
+    }
+    slaveConnsCfg();
+    renderSlaveConns();
+    endSlConnEdit();
+    slaveSyncForm();
+    if (SLV.running) footer(t("sl_need_restart"));
+  };
+  const scc = $("slConnCancel");
+  if (scc) scc.onclick = () => { endSlConnEdit(); slaveSyncForm(); };
+  const spf = $("slPollForm");
+  if (spf) spf.onsubmit = (e) => {
+    e.preventDefault();
+    const g = slaveCfg();
+    const data = {
+      name: $("slPollName").value.trim() || t("sl_range_def"),
+      unit: Math.max(0, Math.min(247, Number($("slPollUnit").value) || 1)),
+      area: $("slPollArea").value,
+      start: Math.max(0, Math.min(65535, Number($("slPollStart").value) || 0)),
+      qty: Math.max(1, Math.min(65536, Number($("slPollQty").value) || 16)),
+      writable: $("slPollRW").checked,
+    };
+    if (slPollEditing) Object.assign(slPollEditing, data);
+    else g.polls = slavePollsCfg().concat([{ id: "slp" + Date.now().toString(36), ...data }]);
+    slPollEditing = null;
+    slavePollsCfg();
+    renderSlavePolls();
+    $("detSlPoll").open = false;
+    const cb = $("slPollCancel");
+    if (cb) cb.hidden = true;
+    if (SLV.running) footer(t("sl_need_restart"));
+  };
+  const spc = $("slPollCancel");
+  if (spc) spc.onclick = () => {
+    slPollEditing = null;
+    $("detSlPoll").open = false;
+    const cb = $("slPollCancel");
+    if (cb) cb.hidden = true;
+  };
+  const srt = $("slRtu");
+  if (srt) srt.onchange = () => {
+    const bar = $("slSerialBar");
+    if (bar) bar.hidden = srt.value !== "serial";
+    if (srt.value === "serial") fillSlaveSerialPorts();
+    renderSlaveStatus();
+  };
   const pso = $("pSlaveOwn");
   if (pso) pso.onchange = (e) => { const ps = $("pSlave"); if (ps) ps.disabled = !e.target.checked; };
   bindLogFilters();
@@ -2297,13 +2381,14 @@ function wireForms() {
   bindScanner();
   bindKeyboard();
   renderSlaveUnits();
-  renderSlaveRanges();
+  renderSlaveConns();
+  renderSlavePolls();
   fillSlaveUnitSelect();
   const sbp = $("slBtnStop");
   if (sbp) sbp.onclick = slaveStop;
   const slaveFields = [
-    ["slPort", "port", Number], ["slUnits", "units", null], ["slAreaSize", "areaSize", Number],
-    ["slEditUnit", "editUnit", Number], ["slRtu", "mode", null],
+    ["slUnits", "units", null], ["slAreaSize", "areaSize", Number],
+    ["slEditUnit", "editUnit", Number],
     ["slArea", "area", null], ["slAddr", "addr", Number], ["slQty", "qty", Number],
     ["slFmt", "fmt", null], ["slGen", "gen", null],
     ["slGenAmp", "genAmp", Number], ["slGenBase", "genBase", Number], ["slGenPeriod", "genPeriod", Number],
@@ -2314,12 +2399,6 @@ function wireForms() {
     el.onchange = () => {
       const g = slaveCfg();
       g[key] = cast ? cast(el.value) : el.value;
-      if (key === "mode") {
-        const bar = $("slSerialBar");
-        if (bar) bar.hidden = g.mode !== "serial";
-        if (g.mode === "serial") fillSlaveSerialPorts();
-        renderSlaveStatus(); // сразу показываем подсказку/статус для выбранного транспорта
-      }
       // Транспортные параметры применяются только перезапуском: не молчим,
       // а подсказываем это, когда slave уже слушает линию.
       if (SLV.running && ["port", "unit", "units", "areaSize", "mode"].includes(key)) {
@@ -2339,8 +2418,9 @@ function wireForms() {
     const el = $(id);
     if (!el) continue;
     el.onchange = () => {
-      const g = slaveCfg();
-      g.serial[key] = cast ? cast(el.value) : el.value;
+      // Параметры линии пишутся в АКТИВНОЕ соединение слейва (п. 8).
+      const c = slaveActiveConn();
+      c.serial[key] = cast ? cast(el.value) : el.value;
       if (SLV.running) footer(t("sl_restart_hint"));
       // Выбор COM-порта сразу снимает/обновляет подсказку у кнопки запуска.
       if (key === "port") renderSlaveStatus();
@@ -2382,6 +2462,14 @@ function wireForms() {
   });
   const addBtn = $("wAdd");
   if (addBtn) addBtn.onclick = addWidget;
+  // Смена типа виджета меняет состав списка привязок (п. 2: битовые —
+  // по именам диапазонов).
+  const wt = $("wType");
+  if (wt) wt.onchange = () => {
+    const s = $("wReg");
+    if (s) s.dataset.sig = "";
+    fillRegSelects();
+  };
 
   $("cKind").onchange = kindFields;
 
@@ -2851,7 +2939,7 @@ function slaveUnitAdd() {
   g.unitsCfg.push({ unit: id, size: sz, delay: 0, mode: "ok", ranges: [] });
   slaveUnitsCfg();
   renderSlaveUnits();
-  renderSlaveRanges();
+  renderSlavePolls();
   fillSlaveUnitSelect();
   if (SLV.running) footer(t("sl_need_restart"));
 }
@@ -2864,92 +2952,221 @@ const SL_AREAS = [
   { v: "discrete", label: "02 Discrete (RO)" },
 ];
 
-function renderSlaveRanges() {
-  const tb = $("slRangeRows");
-  if (!tb) return;
+/* ---- П. 8 (раунд 2): слейв управляется КАК МАСТЕР ------------------------
+   Список именованных СОЕДИНЕНИЙ слейва (транспорт + порт/линия) и список
+   именованных «ОПРОСОВ СЛЕЙВА» (диапазонов регистров с RW/RO). Активное
+   соединение запускается Стартом во вкладке; диапазоны группируются по ID
+   и уходят в банк. ---------------------------------------------------------- */
+let slConnEditing = null;
+let slPollEditing = null;
+
+function slaveConnsCfg() {
   const g = slaveCfg();
-  const cfgs = slaveUnitsCfg();
-  tb.innerHTML = "";
-  const all = cfgs.flatMap((c) => c.ranges.map((r, i) => ({ r, c, i })));
-  for (const { r, c, i } of all) {
-    const tr = document.createElement("tr");
-    const unitOpts = cfgs
-      .map((x) => `<option value="${x.unit}"${x.unit === c.unit ? " selected" : ""}>${x.unit}</option>`)
-      .join("");
-    const areaOpts = SL_AREAS
-      .map((a) => `<option value="${a.v}"${a.v === r.area ? " selected" : ""}>${esc(a.label)}</option>`)
-      .join("");
-    tr.innerHTML = `
-      <td><select class="r-unit">${unitOpts}</select></td>
-      <td><select class="r-area">${areaOpts}</select></td>
-      <td><input class="r-start" type="number" min="0" max="65535" value="${r.start}" /></td>
-      <td><input class="r-qty" type="number" min="1" max="65536" value="${r.qty}" /></td>
-      <td><label class="check"><input class="r-wr" type="checkbox"${r.writable ? " checked" : ""} /> <span data-i="sl_rw">RW</span></label></td>
-      <td><button class="mini r-del" title="${esc(t("w_del"))}">${ICO.x}</button></td>`;
-    const changed = () => { slaveUnitsCfg(); if (SLV.running) footer(t("sl_need_restart")); };
-    tr.querySelector(".r-unit").onchange = (e) => {
-      const nu = Number(e.target.value);
-      const target = cfgs.find((x) => x.unit === nu);
-      if (!target) return;
-      c.ranges.splice(i, 1);
-      target.ranges.push(r);
-      renderSlaveRanges();
-      changed();
-    };
-    tr.querySelector(".r-area").onchange = (e) => { r.area = e.target.value; changed(); };
-    tr.querySelector(".r-start").onchange = (e) => { r.start = Math.max(0, Math.min(65535, Number(e.target.value) || 0)); changed(); };
-    tr.querySelector(".r-qty").onchange = (e) => { r.qty = Math.max(1, Math.min(65536, Number(e.target.value) || 1)); changed(); };
-    tr.querySelector(".r-wr").onchange = (e) => { r.writable = e.target.checked; changed(); };
-    tr.querySelector(".r-del").onclick = () => {
-      c.ranges.splice(i, 1);
-      slaveUnitsCfg();
-      renderSlaveRanges();
-      changed();
-    };
-    tb.appendChild(tr);
+  if (!Array.isArray(g.conns) || !g.conns.length) {
+    // Миграция одиночных настроек v1.19 в список соединений.
+    g.conns = [{
+      id: "slc1",
+      name: "Слейв 1",
+      kind: g.mode === "serial" ? "serial" : (g.mode === "rtutcp" ? "rtutcp" : "tcp"),
+      port: Number(g.port) || 10502,
+      serial: { port: g.serial.port, baud: g.serial.baud, parity: g.serial.parity, data: g.serial.data, stop: g.serial.stop },
+    }];
   }
-  if (!all.length) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="6" class="sub">${esc(t("sl_ranges_empty"))}</td>`;
-    tb.appendChild(tr);
+  for (const c of g.conns) {
+    c.id = String(c.id || ("slc" + Math.random().toString(36).slice(2, 8)));
+    if (!c.name) c.name = "Слейв";
+    c.kind = c.kind === "serial" || c.kind === "rtutcp" ? c.kind : "tcp";
+    c.port = Math.max(1, Math.min(65535, Number(c.port) || 10502));
+    if (!c.serial || typeof c.serial !== "object") c.serial = {};
+    if (!c.serial.port) c.serial.port = "";
+    if (!c.serial.baud) c.serial.baud = 9600;
+    if (!c.serial.parity) c.serial.parity = "E";
+    if (!c.serial.data) c.serial.data = 8;
+    if (!c.serial.stop) c.serial.stop = 1;
+  }
+  if (!g.activeConn || !g.conns.some((c) => c.id === g.activeConn)) g.activeConn = g.conns[0].id;
+  return g.conns;
+}
+
+function slaveActiveConn() {
+  const conns = slaveConnsCfg();
+  return conns.find((c) => c.id === slaveCfg().activeConn) || conns[0];
+}
+
+function slavePollsCfg() {
+  const g = slaveCfg();
+  if (!Array.isArray(g.polls)) g.polls = [];
+  // Миграция плоских ranges устройств (v1.19) в именованные опросы слейва.
+  if (!g.polls.length) {
+    const flat = slaveUnitsCfg().flatMap((c) => (c.ranges || []).map((r) => ({ unit: c.unit, ...r })));
+    if (flat.length) {
+      g.polls = flat.map((p, i) => ({
+        id: "slp" + (i + 1),
+        name: `${t("sl_range_def")} ${i + 1}`,
+        unit: p.unit,
+        area: p.area || "holding",
+        start: Math.max(0, Number(p.start) || 0),
+        qty: Math.max(1, Number(p.qty) || 16),
+        writable: !!p.writable,
+      }));
+    }
+  }
+  for (const p of g.polls) {
+    p.id = String(p.id || ("slp" + Math.random().toString(36).slice(2, 8)));
+    if (!p.name) p.name = t("sl_range_def");
+    p.unit = Math.max(0, Math.min(247, Number(p.unit) || 1));
+    p.area = SL_AREAS.some((a) => a.v === p.area) ? p.area : "holding";
+    p.start = Math.max(0, Math.min(65535, Number(p.start) || 0));
+    p.qty = Math.max(1, Math.min(65536, Number(p.qty) || 16));
+    p.writable = !!p.writable;
+  }
+  return g.polls;
+}
+
+/** Диапазоны юнита = его опросы слейва; единый источник — список опросов. */
+function slaveSyncRanges() {
+  const polls = slavePollsCfg();
+  for (const c of slaveUnitsCfg()) {
+    c.ranges = polls
+      .filter((p) => Number(p.unit) === c.unit)
+      .map((p) => ({ area: p.area, start: p.start, qty: p.qty, writable: !!p.writable }));
   }
 }
 
-/** Добавить диапазон к устройству из селектора «Устройство» (slEditUnit). */
-function slaveRangeAdd() {
+function slConnDescribe(c) {
+  if (c.kind === "serial") {
+    const s = c.serial;
+    return `Serial ${s.port || "—"} · ${s.baud} ${s.parity} ${s.data}${s.stop}`;
+  }
+  return `${c.kind === "rtutcp" ? "RTU/TCP" : "TCP"} :${c.port}`;
+}
+
+function renderSlaveConns() {
+  const box = $("slConnList");
+  if (!box) return;
+  const conns = slaveConnsCfg();
   const g = slaveCfg();
-  const cfgs = slaveUnitsCfg();
-  const c = cfgs.find((x) => x.unit === Number(g.editUnit)) || cfgs[0];
-  if (!c) return;
-  c.ranges.push({ area: "holding", start: 0, qty: 16, writable: true });
-  slaveUnitsCfg();
-  renderSlaveRanges();
-  if (SLV.running) footer(t("sl_need_restart"));
+  box.innerHTML = "";
+  for (const c of conns) {
+    const el = document.createElement("div");
+    el.className = "item" + (c.id === g.activeConn ? " editing" : "");
+    el.innerHTML = `<span class="grow"><b>${esc(c.name)}</b> <span class="sub">${esc(slConnDescribe(c))}</span></span>`;
+    el.appendChild(miniBtn(ICO.edit, (ev) => {
+      ev.stopPropagation();
+      slConnEditing = c;
+      $("slConnName").value = c.name;
+      $("slRtu").value = c.kind;
+      $("slPort").value = c.port;
+      const bar = $("slSerialBar");
+      if (bar) bar.hidden = c.kind !== "serial";
+      const ser = c.serial;
+      const smap = { slSerPort: "port", slSerBaud: "baud", slSerParity: "parity", slSerData: "data", slSerStop: "stop" };
+      for (const [id, key] of Object.entries(smap)) {
+        const e = $(id);
+        if (e && ser[key] !== undefined && ser[key] !== "") e.value = String(ser[key]);
+      }
+      if (c.kind === "serial") fillSlaveSerialPorts();
+      $("detSlConn").open = true;
+      const cb = $("slConnCancel");
+      if (cb) cb.hidden = false;
+    }));
+    el.appendChild(miniBtn(ICO.x, (ev) => {
+      ev.stopPropagation();
+      if (conns.length <= 1) { footer(t("sl_conn_last"), true); return; }
+      g.conns = conns.filter((x) => x !== c);
+      if (g.activeConn === c.id) g.activeConn = g.conns[0].id;
+      slaveConnsCfg();
+      renderSlaveConns();
+      if (SLV.running) footer(t("sl_need_restart"));
+    }));
+    el.onclick = (ev) => {
+      if (ev.target.closest("button")) return;
+      g.activeConn = c.id;
+      renderSlaveConns();
+      if (SLV.running) footer(t("sl_need_restart"));
+    };
+    box.appendChild(el);
+  }
+}
+
+function renderSlavePolls() {
+  const box = $("slPollList");
+  if (!box) return;
+  const polls = slavePollsCfg();
+  box.innerHTML = "";
+  for (const p of polls) {
+    const el = document.createElement("div");
+    el.className = "item";
+    const area = SL_AREAS.find((a) => a.v === p.area);
+    const rw = p.area === "input" || p.area === "discrete" ? "RO" : (p.writable ? "RW" : "RO");
+    el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">ID ${p.unit} · ${esc(area ? area.label : p.area)} · ${p.start}×${p.qty} · ${rw}</span></span>`;
+    el.appendChild(miniBtn(ICO.edit, (ev) => {
+      ev.stopPropagation();
+      slPollEditing = p;
+      $("slPollName").value = p.name;
+      $("slPollUnit").value = p.unit;
+      $("slPollArea").value = p.area;
+      $("slPollStart").value = p.start;
+      $("slPollQty").value = p.qty;
+      $("slPollRW").checked = p.writable;
+      $("detSlPoll").open = true;
+      const cb = $("slPollCancel");
+      if (cb) cb.hidden = false;
+    }));
+    el.appendChild(miniBtn(ICO.x, (ev) => {
+      ev.stopPropagation();
+      const g = slaveCfg();
+      g.polls = polls.filter((x) => x !== p);
+      slavePollsCfg();
+      renderSlavePolls();
+      if (SLV.running) footer(t("sl_need_restart"));
+    }));
+    box.appendChild(el);
+  }
+  if (!polls.length) {
+    box.innerHTML = `<div class="empty">${esc(t("sl_polls_empty"))}</div>`;
+  }
+}
+
+function endSlConnEdit() {
+  slConnEditing = null;
+  const c = slaveActiveConn();
+  $("slConnName").value = c.name;
+  $("detSlConn").open = false;
+  const cb = $("slConnCancel");
+  if (cb) cb.hidden = true;
 }
 
 function slaveSyncForm() {
   const g = slaveCfg();
-  const map = {
-    slPort: "port", slUnits: "units", slAreaSize: "areaSize", slEditUnit: "editUnit",
-    slRtu: "mode", slArea: "area", slAddr: "addr",
-    slQty: "qty", slFmt: "fmt", slGen: "gen", slGenAmp: "genAmp",
-    slGenBase: "genBase", slGenPeriod: "genPeriod",
-  };
-  for (const [id, key] of Object.entries(map)) {
-    const el = $(id);
-    if (!el) continue;
-    el.value = String(g[key]);
-  }
-  const ser = g.serial;
+  const c = slaveActiveConn();
+  const set = (id, v) => { const e = $(id); if (e) e.value = String(v); };
+  // Соединение слейва — из АКТИВНОГО элемента списка (п. 8: как у мастера).
+  set("slPort", c.port);
+  set("slRtu", c.kind);
+  set("slUnits", g.units);
+  set("slAreaSize", g.areaSize);
+  set("slEditUnit", g.editUnit);
+  set("slArea", g.area);
+  set("slAddr", g.addr);
+  set("slQty", g.qty);
+  set("slFmt", g.fmt);
+  set("slGen", g.gen);
+  set("slGenAmp", g.genAmp);
+  set("slGenBase", g.genBase);
+  set("slGenPeriod", g.genPeriod);
+  const ser = c.serial;
   const smap = { slSerPort: "port", slSerBaud: "baud", slSerParity: "parity", slSerData: "data", slSerStop: "stop" };
   for (const [id, key] of Object.entries(smap)) {
     const el = $(id);
     if (el && ser[key] !== undefined && ser[key] !== "") el.value = String(ser[key]);
   }
   const bar = $("slSerialBar");
-  if (bar) bar.hidden = g.mode !== "serial";
-  if (g.mode === "serial") fillSlaveSerialPorts();
+  if (bar) bar.hidden = c.kind !== "serial";
+  if (c.kind === "serial") fillSlaveSerialPorts();
   renderSlaveUnits();
+  renderSlaveConns();
+  renderSlavePolls();
 }
 
 /** Селект «какое устройство правим» — из запущенного банка. */
@@ -2983,8 +3200,8 @@ function renderSlaveStatus() {
       const us = SLV.units && SLV.units.length > 1 ? `${t("sl_units_label")} ${SLV.units.join(", ")}` : `Slave ${SLV.unit}`;
       el.innerHTML = `<b class="good">✓ ${esc(SLV.addr)}</b> · ${esc(us)} · ${slaveModeLabel()}${SLV.mode === "serial" ? "" : ` · ${esc(t("sl_clients"))}: ${SLV.clients}`}`;
     } else {
-      const g = slaveCfg();
-      const pick = g.mode === "serial" && !g.serial.port
+      const c = slaveActiveConn();
+      const pick = c.kind === "serial" && !c.serial.port
         ? ` · <span class="warn">${esc(t("sl_ser_pick"))}</span>` : "";
       el.innerHTML = `<span class="sub">${esc(t("sl_off_hint"))}</span>${pick}`;
     }
@@ -2997,11 +3214,14 @@ function renderSlaveStatus() {
 async function slaveStart() {
   if (!hasTauri) { footer(t("sl_need_app"), true); return; }
   const g = slaveCfg();
+  const conn = slaveActiveConn();
+  // Диапазоны юнитов = их «опросы слейва» (единый источник — список).
+  slaveSyncRanges();
   try {
     // Устройства на шине (v1.13): у каждого свой ID, диапазон и error simulator.
     const cfgs = slaveUnitsCfg();
     const args = {
-      port: Math.max(1, Math.min(65535, Number(g.port) || 10502)),
+      port: conn.kind === "serial" ? 10502 : conn.port,
       unit: cfgs[0].unit,
       units: cfgs.map((c) => c.unit),
       unitCfg: cfgs.map((c) => ({
@@ -3017,19 +3237,19 @@ async function slaveStart() {
           writable: !!r.writable,
         })),
       })),
-      mode: g.mode || "tcp",
+      mode: conn.kind === "serial" ? "serial" : conn.kind,
       serial: null,
     };
     const sz = SlaveUtils.clampAreaSize(g.areaSize, 65536);
     args.sizes = { coils: sz, discrete: sz, holding: sz, input: sz };
     if (args.mode === "serial") {
-      if (!g.serial.port) { footer(t("sl_ser_pick"), true); return; }
+      if (!conn.serial.port) { footer(t("sl_ser_pick"), true); return; }
       args.serial = {
-        port: g.serial.port,
-        baud: Number(g.serial.baud) || 9600,
-        parity: g.serial.parity || "E",
-        dataBits: Number(g.serial.data) || 8,
-        stopBits: Number(g.serial.stop) || 1,
+        port: conn.serial.port,
+        baud: Number(conn.serial.baud) || 9600,
+        parity: conn.serial.parity || "E",
+        dataBits: Number(conn.serial.data) || 8,
+        stopBits: Number(conn.serial.stop) || 1,
       };
     }
     const st = await invoke("slave_start", args);
@@ -3377,6 +3597,17 @@ function addWidget() {
     item.poll = pid;
     item.addr = addr;
     item.label = poll ? regLabel(poll, addr) : String(addr);
+    // П. 2: битовые виджеты привязываются к ИМЕНИ диапазона (whole-режим),
+    // бит выбирается в свойствах; если выбранный адрес — база опроса и у
+    // опроса есть именованные биты, сразу подсказываем про свойства.
+    const bitWidget = item.type === "lamp" || item.type === "state" || item.type === "button";
+    if (bitWidget) {
+      item.bit = null;
+      const labels = bitLabelsOf(cfg, pid, addr);
+      if (labels && Object.keys(labels).length) {
+        footer(t("w_bit_hint"));
+      }
+    }
   }
   // Настраиваемые дефолты по типу — всё правится двойным кликом.
   if (item.type === "gauge") { item.min = 0; item.max = 100; item.unit = ""; }
@@ -4646,17 +4877,62 @@ function monKey(e) {
   return e.ts_ms + "|" + e.src + "|" + e.dir + "|" + (e.func ?? "") + "|" + (e.unit ?? "") + "|" + (e.addr ?? "") + "|" + e.text;
 }
 
+/** Локализованное описание действия по байтам кадра (п. 7: байты — первичны,
+    но человек должен понимать, что произошло). Разбираем RTU и MBAP. */
+function monFrameInfo(e) {
+  if (!e.hex || e.func == null) return null;
+  const b = e.hex.split(" ").map((x) => parseInt(x, 16));
+  if (b.length < 8 || b.some((x) => Number.isNaN(x))) return null;
+  // MBAP: [txn2][proto2==0x0000][len2][unit][pdu...]; RTU: [unit][pdu...][crc]
+  const tcp = b[2] === 0 && b[3] === 0 && b.length >= 12;
+  const i = tcp ? 6 : 0;
+  const f = b[i + 1];
+  if (f === 17 || f === 43) return t("mon_ident");
+  if (f >= 1 && f <= 4) {
+    if (e.dir === "TX") {
+      const a = (b[i + 2] << 8) | b[i + 3];
+      const q = (b[i + 4] << 8) | b[i + 5];
+      return t("mon_read_req", { a, q });
+    }
+    const bc = b[i + 2];
+    return t("mon_read_resp", { q: Math.round(bc / 2) });
+  }
+  if (f === 5 || f === 6) {
+    const a = (b[i + 2] << 8) | b[i + 3];
+    const v = (b[i + 4] << 8) | b[i + 5];
+    return e.dir === "TX" ? t("mon_write_one", { a, v }) : t("mon_write_ok", { a });
+  }
+  if (f === 15 || f === 16) {
+    const a = (b[i + 2] << 8) | b[i + 3];
+    const q = (b[i + 4] << 8) | b[i + 5];
+    return e.dir === "TX" ? t("mon_write_multi", { a, q }) : t("mon_write_ok", { a });
+  }
+  return null;
+}
+
+/** Известные ошибки движка — по-человечески на языке интерфейса. */
+function monErrText(text) {
+  const s = String(text || "");
+  if (/timeout waiting for RTU response/i.test(s)) return t("err_timeout");
+  if (/timed out|timeout/i.test(s)) return t("err_timeout");
+  if (/связь восстановлена/.test(s)) return t("sys_reconnected");
+  if (/связь потеряна|connection lost/i.test(s)) return t("sys_lost");
+  if (/молчание \(error simulator\)/.test(s)) return t("sl_mode_silent");
+  return s;
+}
+
 function monAppendEl(frag, e) {
   const el = document.createElement("div");
   el.className = "e" + (e.ok ? "" : " bad");
   const tag = (e.func != null ? `<span class="ltag">FC${e.func}</span>` : "") +
-    (e.unit != null ? `<span class="ltag">U${e.unit}</span>` : "") +
-    (e.addr != null ? `<span class="ltag">@${e.addr}</span>` : "");
+    (e.unit != null ? `<span class="ltag">U${e.unit}</span>` : "");
   const tm = new Date(e.ts_ms || Date.now()).toLocaleTimeString();
-  // П. 7: у кадров показываем ТОЛЬКО байты (hex); системные строки (таймаут,
-  // молчание, мусор линии) — текстом.
-  const body = e.hex ? `<span class="monohex">${esc(e.hex)}</span>` : esc(e.text);
-  el.innerHTML = `<span class="dir">${tm}</span><span class="ltag msrc">${e.src === "slave" ? "slv" : "mst"}</span><span class="dir">${esc(e.dir)}</span>${tag} ${body}`;
+  const src = `<span class="ltag msrc">${e.src === "slave" ? esc(t("mon_slave")) : esc(t("mon_master"))}</span>`;
+  // П. 7: байты — первичны; локализованное описание — рядом, чтобы монитор
+  // читался человеком (и «нормальная локализация» вернулась на место).
+  const desc = monFrameInfo(e) || (e.ok ? "" : esc(monErrText(e.text)));
+  const hex = e.hex ? `<div class="monohex">${esc(e.hex)}</div>` : "";
+  el.innerHTML = `<span class="dir">${tm}</span>${src}<span class="dir">${esc(e.dir)}</span>${tag} <span class="mdesc">${desc}</span>${hex}`;
   frag.appendChild(el);
 }
 

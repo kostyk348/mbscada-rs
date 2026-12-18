@@ -259,47 +259,85 @@
           </details>
         </div>
 
-        <!-- Slave: соединение (п. 8-9): живёт в рельсе, видно только на
-             вкладке Slave-симулятора — настройки мастера тут не мешают. -->
+        <!-- П. 8 (v0.2, раунд 2): слейв управляется КАК МАСТЕР — список
+             именованных соединений и список именованных «опросов слейва»
+             (диапазонов) с редактированием; видно только на вкладке слейва. -->
         <div class="panel slaveOnly" id="slaveConnPanel" hidden>
-          <h3 data-i="sl_conn_title">Slave: соединение</h3>
-          <div class="form">
-            <label><span data-i="sl_port">Порт</span> <input id="slPort" type="number" min="1" max="65535" value="10502" /></label>
-            <label title="Диапазон адресов каждой области: 0..N-1. Адрес за границей → exception 02."><span data-i="sl_area_size">Размер областей</span> <input id="slAreaSize" type="number" min="1" max="65536" value="65536" /></label>
-            <label data-it="sl_frames_title" title="TCP — Modbus TCP (MBAP); RTU over TCP — RTU-кадры поверх TCP; Serial RTU — физическая линия COM/RS-485"><span data-i="sl_frames">Транспорт</span>
-              <select id="slRtu">
-                <option value="tcp">Modbus TCP (MBAP)</option>
-                <option value="rtutcp">RTU over TCP</option>
-                <option value="serial" data-i="sl_frames_serial">Serial RTU (COM/RS-485)</option>
-              </select>
-            </label>
-            <div id="slSerialBar" hidden>
-              <label><span data-i="sl_ser_port">COM-порт</span> <select id="slSerPort"></select></label>
-              <button type="button" id="slSerRefresh" data-it="sl_ser_refresh_title"><svg class="ic sm"><use href="#i-refresh"/></svg><span data-i="sl_ser_refresh">⟳ Обновить</span></button>
-              <label><span data-i="sl_ser_baud">Скорость</span>
-                <select id="slSerBaud">
-                  <option>1200</option><option>2400</option><option>4800</option>
-                  <option selected>9600</option><option>19200</option><option>38400</option>
-                  <option>57600</option><option>115200</option>
+          <h3 data-i="sl_conns_title">Соединения слейва</h3>
+          <div id="slConnList" class="list"></div>
+          <details id="detSlConn">
+            <summary data-i="sl_conn_add">+ Соединение слейва</summary>
+            <form id="slConnForm" class="form">
+              <label><span data-i="f_name">Имя</span> <input id="slConnName" value="Слейв 1" /></label>
+              <label data-it="sl_frames_title" title="TCP — Modbus TCP (MBAP); RTU over TCP — RTU-кадры поверх TCP; Serial RTU — физическая линия COM/RS-485"><span data-i="sl_frames">Транспорт</span>
+                <select id="slRtu">
+                  <option value="tcp">Modbus TCP (MBAP)</option>
+                  <option value="rtutcp">RTU over TCP</option>
+                  <option value="serial" data-i="sl_frames_serial">Serial RTU (COM/RS-485)</option>
                 </select>
               </label>
-              <label><span data-i="sl_ser_parity">Чётность</span>
-                <select id="slSerParity">
-                  <option value="E" selected>E (чёт.)</option>
-                  <option value="N">N (нет)</option>
-                  <option value="O">O (нечёт.)</option>
-                </select>
-              </label>
-              <label><span data-i="sl_ser_data">Данные</span>
-                <select id="slSerData"><option selected>8</option><option>7</option></select>
-              </label>
-              <label><span data-i="sl_ser_stop">Стоп-биты</span>
-                <select id="slSerStop"><option selected>1</option><option>2</option></select>
-              </label>
-              <span class="hint" data-i="sl_ser_note"></span>
-              <span id="slSerWarn" class="warn" hidden data-i="sl_ser_noports"></span>
-            </div>
-          </div>
+              <label><span data-i="sl_port">Порт</span> <input id="slPort" type="number" min="1" max="65535" value="10502" /></label>
+              <div id="slSerialBar" hidden>
+                <label><span data-i="sl_ser_port">COM-порт</span> <select id="slSerPort"></select></label>
+                <button type="button" id="slSerRefresh" data-it="sl_ser_refresh_title"><svg class="ic sm"><use href="#i-refresh"/></svg><span data-i="sl_ser_refresh">⟳ Обновить</span></button>
+                <label><span data-i="sl_ser_baud">Скорость</span>
+                  <select id="slSerBaud">
+                    <option>1200</option><option>2400</option><option>4800</option>
+                    <option selected>9600</option><option>19200</option><option>38400</option>
+                    <option>57600</option><option>115200</option>
+                  </select>
+                </label>
+                <label><span data-i="sl_ser_parity">Чётность</span>
+                  <select id="slSerParity">
+                    <option value="E" selected>E (чёт.)</option>
+                    <option value="N">N (нет)</option>
+                    <option value="O">O (нечёт.)</option>
+                  </select>
+                </label>
+                <label><span data-i="sl_ser_data">Данные</span>
+                  <select id="slSerData"><option selected>8</option><option>7</option></select>
+                </label>
+                <label><span data-i="sl_ser_stop">Стоп-биты</span>
+                  <select id="slSerStop"><option selected>1</option><option>2</option></select>
+                </label>
+                <span class="hint" data-i="sl_ser_note"></span>
+                <span id="slSerWarn" class="warn" hidden data-i="sl_ser_noports"></span>
+              </div>
+              <div class="formbtns">
+                <button type="submit" id="slConnSubmit" class="primary" data-i="sl_conn_save">Сохранить</button>
+                <button type="button" id="slConnCancel" class="mini" data-i="b_cancel" hidden>Отмена</button>
+              </div>
+              <p class="sub" data-i="sl_conn_pick">клик по соединению в списке — выбрать для запуска (Старт/Стоп — во вкладке слейва)</p>
+            </form>
+          </details>
+        </div>
+
+        <div class="panel slaveOnly" id="slavePollPanel" hidden>
+          <h3 data-i="sl_polls_title">Опросы слейва (диапазоны)</h3>
+          <div id="slPollList" class="list"></div>
+          <details id="detSlPoll">
+            <summary data-i="sl_polls_add">+ Диапазон</summary>
+            <form id="slPollForm" class="form">
+              <label><span data-i="f_name">Имя</span> <input id="slPollName" value="Диапазон 1" /></label>
+              <label><span data-i="sl_col_id">ID</span> <input id="slPollUnit" type="number" min="0" max="247" value="1" /></label>
+              <label><span data-i="sl_range_area">Область</span>
+                <select id="slPollArea">
+                  <option value="holding">03 Holding</option>
+                  <option value="input">04 Input</option>
+                  <option value="coils">01 Coils</option>
+                  <option value="discrete">02 Discrete</option>
+                </select></label>
+              <label><span data-i="sl_addr">Начало</span> <input id="slPollStart" type="number" min="0" max="65535" value="0" /></label>
+              <label><span data-i="sl_qty">Кол-во</span> <input id="slPollQty" type="number" min="1" max="65536" value="16" /></label>
+              <label class="check" title="для 03 Holding и 01 Coils: мастер может писать; 04 Input и 02 Discrete всегда только чтение">
+                <input id="slPollRW" type="checkbox" checked /> <span data-i="sl_poll_rw">запись разрешена (RW)</span></label>
+              <div class="formbtns">
+                <button type="submit" id="slPollSubmit" class="primary" data-i="sl_poll_save">Сохранить</button>
+                <button type="button" id="slPollCancel" class="mini" data-i="b_cancel" hidden>Отмена</button>
+              </div>
+            </form>
+          </details>
+          <p class="sub" data-i="sl_ranges_hint">вне диапазонов — exception 02; запись — только в RW (03 Holding / 01 Coils)</p>
         </div>
 
         <div class="panel">
@@ -498,28 +536,8 @@
               <tbody id="slUnitRows"></tbody>
             </table>
           </div>
-          <!-- П. 8: «опросы слейв» — диапазоны регистров на устройство, как у
-               мастера: FC3-изменяемые (RW) и FC4-только чтение (RO). -->
-          <div class="slave-units">
-            <div class="sl-ut-head">
-              <span class="sl-ut-title" data-i="sl_ranges_title">Диапазоны регистров (опросы слейв)</span>
-              <button id="slRangeAdd" class="mini" data-i="sl_range_add">+ Диапазон</button>
-              <span class="hint" data-i="sl_ranges_hint">вне диапазонов — exception 02; запись — только в RW (03 Holding / 01 Coils)</span>
-            </div>
-            <table class="sl-ut" id="slRangeTbl">
-              <thead>
-                <tr>
-                  <th data-i="sl_col_id">ID</th>
-                  <th data-i="sl_range_area">Область</th>
-                  <th data-i="sl_addr">Начало</th>
-                  <th data-i="sl_qty">Кол-во</th>
-                  <th data-i="sl_range_acc">Доступ</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="slRangeRows"></tbody>
-            </table>
-          </div>
+          <!-- Диапазоны регистров («опросы слейв») теперь редактируются
+               списком в левой панели «Опросы слейва» — как у мастера. -->
           <div class="slave-bar">
             <label title="Какое устройство правим/смотрим в таблице"><span data-i="sl_edit_unit">Устройство</span> <select id="slEditUnit"></select></label>
             <label><span data-i="sl_area">Область</span>
