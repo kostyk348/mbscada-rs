@@ -6,7 +6,7 @@
 use crate::expr::Expr;
 use crate::format::{decode, display, Fmt};
 use crate::model::{func_is_read, ComputedTag, Connection, Poll};
-use crate::rules::{self, Rule, Severity};
+use crate::rules::{Rule, Severity};
 use crate::transport::{open_transport, Transport};
 use mb_proto::error::ProtoError;
 use mb_proto::{decode_response, Request, Response};
@@ -244,6 +244,9 @@ struct Inner {
     mqtt: Option<Arc<Mutex<crate::MqttPublisher>>>,
     /// Последнее опубликованное значение по (poll, addr).
     mqtt_last: HashMap<(u32, u16), f64>,
+    /// Сырые кадры обмена (кольцо): для «сырого монитора» — только байты
+    /// (отзыв v0.2, п. 7). Свой мьютекс: транспорты пишут, не держа Inner.
+    raw_log: crate::transport::RawSink,
 }
 
 pub struct Engine {
@@ -375,6 +378,7 @@ impl Engine {
             archive,
             mqtt,
             mqtt_last: HashMap::new(),
+            raw_log: Arc::new(std::sync::Mutex::new(VecDeque::with_capacity(512))),
         }));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -589,6 +593,23 @@ impl Engine {
         v.sort_unstable();
         v.dedup();
         v
+    }
+
+    /// Сырые кадры обмена из кольца транспортов (старые → новые): только
+    /// фактические байты на проводе, включая эхо и мусор линии.
+    pub fn raw_frames(&self) -> Vec<crate::transport::RawFrame> {
+        let sink = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|g| g.raw_log.lock().ok().map(|q| q.iter().cloned().collect::<Vec<_>>()));
+        match sink {
+            Some(mut v) => {
+                v.reverse(); // push_front = новые впереди; монитору нужно по времени
+                v
+            }
+            None => Vec::new(),
+        }
     }
 
     /// Значение одной строки (poll + addr) без клонирования всего снапшота.
@@ -858,6 +879,17 @@ fn read_poll(tr: &mut Box<dyn Transport>, poll: &Poll) -> Result<Vec<u16>, Proto
     }
 }
 
+/// Вес уровня аварии: hihi тяжелее hi тяжелее lo тяжелее «ok» — итоговый
+/// уровень строки берётся от самого тяжёлого сработавшего (пороги + правила).
+fn alarm_rank(level: &str) -> u8 {
+    match level {
+        "hihi" => 3,
+        "hi" => 2,
+        "lo" => 1,
+        _ => 0,
+    }
+}
+
 fn level_style(level: &str) -> (Option<String>, Option<String>, bool) {
     match level {
         "hihi" => (Some("#ffffff".into()), Some("#ef4444".into()), true),
@@ -974,45 +1006,84 @@ fn build_rows(
         let (mut fg, mut bg, mut blink) = level_style(&level);
         let mut name = poll.label_of(*addr);
 
-        // Ordered branch evaluation: the first matching rule on the target
-        // wins (Modbus Poll "rule 1 has precedence over rule 2", generalised
-        // to up to MAX_BRANCHES branches per row).
-        if let Some(r) = rules::first_matching(rules, poll.id, i as u16, x) {
-            if let Some(f) = &r.fg {
-                fg = Some(f.clone());
-            }
-            if let Some(b) = &r.bg {
-                bg = Some(b.clone());
+        // Правила на цели (poll, offset): стиль — приоритет первого совпавшего
+        // (Modbus Poll «rule 1 имеет приоритет над rule 2»), но АВАРИИ
+        // собираются с каждого совпавшего правила с severity: если на регистре
+        // сработало несколько правил — видны все, а не только первое
+        // (отзыв v0.2; раньше бралось только first_matching).
+        let matched: Vec<&Rule> = rules
+            .iter()
+            .filter(|r| r.poll == poll.id && r.offset == i as u16 && r.cond.matches(x))
+            .collect();
+        let mut rule_hits: Vec<crate::model::AlarmHit> = Vec::new();
+        let mut rule_rank: u8 = 0;
+        let mut rule_level = String::new();
+        let mut rule_msg = String::new();
+        let mut styled = false;
+        let mut text_done = false;
+        for r in &matched {
+            // Стиль: первое правило с явными цветами выигрывает.
+            if !styled {
+                if let Some(f) = &r.fg {
+                    fg = Some(f.clone());
+                }
+                if let Some(b) = &r.bg {
+                    bg = Some(b.clone());
+                }
+                if r.fg.is_some() || r.bg.is_some() {
+                    styled = true;
+                }
             }
             blink |= r.blink;
             if let Some(t) = r.text.as_ref().filter(|t| !t.is_empty()) {
-                // Dynamic row text: short-lived value-bound description.
-                name = t.clone();
+                // Dynamic row text: короткое описание, привязанное к значению.
+                if !text_done {
+                    name = t.clone();
+                    text_done = true;
+                }
             }
             if let Some(sev) = r.severity {
-                level = match sev {
-                    Severity::Critical => "hihi".into(),
-                    Severity::Warning => "hi".into(),
-                    Severity::Info => "lo".into(),
+                let l = match sev {
+                    Severity::Critical => "hihi",
+                    Severity::Warning => "hi",
+                    Severity::Info => "lo",
                 };
-                msg = r.message.clone().unwrap_or_else(|| r.name.clone());
-                let (sfg, sbg, sbl) = level_style(&level);
-                if r.fg.is_none() {
-                    fg = sfg;
+                let rk = alarm_rank(l);
+                if rk > rule_rank {
+                    rule_rank = rk;
+                    rule_level = l.to_string();
+                    rule_msg = r.message.clone().unwrap_or_else(|| r.name.clone());
                 }
-                if r.bg.is_none() {
-                    bg = sbg;
+                let m = r.message.clone().unwrap_or_else(|| r.name.clone());
+                if !rule_hits.iter().any(|h| h.level == l && h.msg == m) {
+                    rule_hits.push(crate::model::AlarmHit { level: l.to_string(), msg: m });
                 }
-                blink |= sbl;
             }
         }
-
-        // Правило с severity могло поднять/задать уровень без порогов — тогда
-        // добавляем его в список сработавших, чтобы панель аварий его видела.
-        if level != "ok" && !alarms.iter().any(|h| h.level == level) {
-            alarms.insert(0, crate::model::AlarmHit { level: level.clone(), msg: msg.clone() });
+        // Цвета severity-правил — как раньше: только если явных не было.
+        if rule_rank > 0 && !styled {
+            let (sfg, sbg, sbl) = level_style(&rule_level);
+            if fg.is_none() {
+                fg = sfg;
+            }
+            if bg.is_none() {
+                bg = sbg;
+            }
+            blink |= sbl;
         }
-        if level == "ok" {
+
+        // Пороговые хиты уже в alarms; добавляем сработавшие правила (без
+        // дублей). Итоговый уровень строки — самый тяжёлый из всех.
+        for h in rule_hits {
+            if !alarms.iter().any(|a| a.level == h.level && a.msg == h.msg) {
+                alarms.push(h);
+            }
+        }
+        if rule_rank > alarm_rank(&level) {
+            level = rule_level;
+            msg = rule_msg;
+        }
+        if alarms.is_empty() && level == "ok" {
             alarms.clear();
         }
     out.push(RowView {
@@ -1164,7 +1235,11 @@ fn conn_loop(
 
         if tr.is_none() {
             match open_transport(&conn) {
-                Ok(t) => {
+                Ok(mut t) => {
+                    // Сырой монитор: транспорты складывают фактические байты
+                    // кадров в общий кольцо (отзыв v0.2, п. 7).
+                    let sink = inner.lock().ok().map(|g| g.raw_log.clone());
+                    t.set_raw(sink);
                     tr = Some(t);
                     opens += 1;
                     backoff.reset();

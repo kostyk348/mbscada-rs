@@ -44,6 +44,74 @@ pub struct Sim {
     pub slave_id_data: Vec<u8>,
     /// Объекты FC43 Read Device Identification: (object id, ASCII-строка).
     pub dev_id: Vec<(u8, String)>,
+    /// Разметка диапазонов (п. 8): None — вся область 0..size валидна.
+    pub ranges: Option<AreaRanges>,
+}
+
+impl Sim {
+    /// Проверка запроса к области: если разметка задана — запрос целиком
+    /// должен лечь в один диапазон области; иначе — прежняя проверка 0..len.
+    fn check_area(
+        ranges: Option<&AreaRanges>,
+        area: u8,
+        len: usize,
+        addr: u16,
+        qty: u16,
+    ) -> std::result::Result<usize, ExceptionCode> {
+        let a = Self::in_range(len, addr, qty)?;
+        if let Some(rs) = ranges {
+            let list = match area {
+                0 => &rs.coils,
+                1 => &rs.discrete,
+                2 => &rs.holding,
+                _ => &rs.input,
+            };
+            let end = addr as u32 + qty as u32;
+            let covered = list.iter().any(|r| {
+                (addr as u32) >= r.start as u32 && end <= r.start as u32 + r.qty as u32
+            });
+            if !covered {
+                return Err(ExceptionCode::IllegalDataAddress);
+            }
+        }
+        Ok(a)
+    }
+
+    /// Разрешена ли запись: без разметки — вся coils/holding; с разметкой —
+    /// только в диапазон с writable = true, иначе exception 02.
+    fn check_write(
+        ranges: Option<&AreaRanges>,
+        area: u8,
+        addr: u16,
+        qty: u16,
+    ) -> std::result::Result<(), ExceptionCode> {
+        if let Some(rs) = ranges {
+            let list = match area {
+                0 => &rs.coils,
+                2 => &rs.holding,
+                _ => return Err(ExceptionCode::IllegalDataAddress),
+            };
+            let end = addr as u32 + qty as u32;
+            let ok = list.iter().any(|r| {
+                r.writable
+                    && (addr as u32) >= r.start as u32
+                    && end <= r.start as u32 + r.qty as u32
+            });
+            if !ok {
+                return Err(ExceptionCode::IllegalDataAddress);
+            }
+        }
+        Ok(())
+    }
+
+    fn area_sizes(&self, area: u8) -> usize {
+        match area {
+            0 => self.coils.len(),
+            1 => self.discrete.len(),
+            2 => self.holding.len(),
+            _ => self.input.len(),
+        }
+    }
 }
 
 /// Настраиваемые размеры областей (как «Address range» в Modbus Slave):
@@ -84,6 +152,36 @@ pub struct SimBank {
     units: std::collections::BTreeMap<u8, Sim>,
 }
 
+/// Диапазон валидных адресов одной области: [start, start+qty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeSpec {
+    pub start: u16,
+    pub qty: u16,
+    /// Смысл для coils/holding: разрешена ли запись (FC5/6/15/16).
+    /// Для discrete/input всегда false (области только для чтения).
+    pub writable: bool,
+}
+
+/// Разметка областей слейва («опросы слейв» как у мастера, отзыв v0.2 п. 8):
+/// на каждый диапазон — какие адреса валидны и можно ли писать. None —
+/// прежнее поведение: вся область 0..size, запись разрешена всюду.
+#[derive(Debug, Clone, Default)]
+pub struct AreaRanges {
+    pub coils: Vec<RangeSpec>,
+    pub discrete: Vec<RangeSpec>,
+    pub holding: Vec<RangeSpec>,
+    pub input: Vec<RangeSpec>,
+}
+
+impl AreaRanges {
+    pub fn is_empty(&self) -> bool {
+        self.coils.is_empty()
+            && self.discrete.is_empty()
+            && self.holding.is_empty()
+            && self.input.is_empty()
+    }
+}
+
 impl SimBank {
     pub fn new() -> Self {
         Self { units: std::collections::BTreeMap::new() }
@@ -103,6 +201,15 @@ impl SimBank {
     /// Добавить устройство с настраиваемым размером областей.
     pub fn add_unit(&mut self, unit: u8, sizes: DataSizes) -> &mut Sim {
         let sim = Sim::with_sizes(unit, sizes);
+        self.units.insert(unit, sim);
+        self.units.get_mut(&unit).expect("just inserted")
+    }
+
+    /// Добавить устройство с разметкой диапазонов (п. 8): например
+    /// FC3-изменяемые 34-89 и 105-211, FC4-только чтение 12-45 — по списку
+    /// `ranges`; вне диапазонов — exception 02, запись только в RW-диапазоны.
+    pub fn add_unit_layout(&mut self, unit: u8, sizes: DataSizes, ranges: AreaRanges) -> &mut Sim {
+        let sim = Sim::with_layout(unit, sizes, if ranges.is_empty() { None } else { Some(ranges) });
         self.units.insert(unit, sim);
         self.units.get_mut(&unit).expect("just inserted")
     }
@@ -165,17 +272,46 @@ impl SimBank {
 impl Sim {
     /// Пустое устройство с настраиваемыми размерами областей.
     pub fn with_sizes(unit: u8, sizes: DataSizes) -> Self {
+        Self::with_layout(unit, sizes, None)
+    }
+
+    /// Пустое устройство с размерами и разметкой диапазонов (п. 8): массивы
+    /// каждой области дорастают до конца самого дальнего диапазона.
+    pub fn with_layout(unit: u8, sizes: DataSizes, ranges: Option<AreaRanges>) -> Self {
+        let grow = |base: usize, list: &[RangeSpec]| {
+            let m = list
+                .iter()
+                .map(|r| r.start as usize + r.qty as usize)
+                .max()
+                .unwrap_or(0);
+            base.max(m).max(1).min(65536)
+        };
+        let (c, d, h, i) = match &ranges {
+            Some(rs) => (
+                grow(sizes.coils, &rs.coils),
+                grow(sizes.discrete, &rs.discrete),
+                grow(sizes.holding, &rs.holding),
+                grow(sizes.input, &rs.input),
+            ),
+            None => (
+                sizes.coils.max(1),
+                sizes.discrete.max(1),
+                sizes.holding.max(1),
+                sizes.input.max(1),
+            ),
+        };
         Self {
             unit,
-            coils: vec![false; sizes.coils.max(1)],
-            discrete: vec![false; sizes.discrete.max(1)],
-            holding: vec![0; sizes.holding.max(1)],
-            input: vec![0; sizes.input.max(1)],
+            coils: vec![false; c],
+            discrete: vec![false; d],
+            holding: vec![0; h],
+            input: vec![0; i],
             delay_ms: 0,
             silent: false,
             force_exc: None,
             slave_id_data: DEFAULT_SLAVE_ID.to_vec(),
             dev_id: DEFAULT_DEV_ID.iter().map(|(i, s)| (*i, s.to_string())).collect(),
+            ranges,
         }
     }
 
@@ -191,6 +327,7 @@ impl Sim {
             force_exc: None,
             slave_id_data: DEFAULT_SLAVE_ID.to_vec(),
             dev_id: DEFAULT_DEV_ID.iter().map(|(i, s)| (*i, s.to_string())).collect(),
+            ranges: None,
         }
     }
 
@@ -230,27 +367,28 @@ impl Sim {
     pub fn apply(&mut self, req: &Request) -> std::result::Result<Response, ExceptionCode> {
         match req {
             Request::ReadCoils { addr, qty } => {
-                let a = Self::in_range(self.coils.len(), *addr, *qty)?;
+                let a = Self::check_area(self.ranges.as_ref(), 0, self.coils.len(), *addr, *qty)?;
                 Ok(Response::Bits(self.coils[a..a + *qty as usize].to_vec()))
             }
             Request::ReadDiscreteInputs { addr, qty } => {
-                let a = Self::in_range(self.discrete.len(), *addr, *qty)?;
+                let a = Self::check_area(self.ranges.as_ref(), 1, self.discrete.len(), *addr, *qty)?;
                 Ok(Response::Bits(self.discrete[a..a + *qty as usize].to_vec()))
             }
             Request::ReadHoldingRegisters { addr, qty } => {
-                let a = Self::in_range(self.holding.len(), *addr, *qty)?;
+                let a = Self::check_area(self.ranges.as_ref(), 2, self.holding.len(), *addr, *qty)?;
                 Ok(Response::Registers(
                     self.holding[a..a + *qty as usize].to_vec(),
                 ))
             }
             Request::ReadInputRegisters { addr, qty } => {
-                let a = Self::in_range(self.input.len(), *addr, *qty)?;
+                let a = Self::check_area(self.ranges.as_ref(), 3, self.input.len(), *addr, *qty)?;
                 Ok(Response::Registers(
                     self.input[a..a + *qty as usize].to_vec(),
                 ))
             }
             Request::WriteSingleCoil { addr, on } => {
-                let a = Self::in_range(self.coils.len(), *addr, 1)?;
+                let a = Self::check_area(self.ranges.as_ref(), 0, self.coils.len(), *addr, 1)?;
+                Self::check_write(self.ranges.as_ref(), 0, *addr, 1)?;
                 self.coils[a] = *on;
                 Ok(Response::SingleCoil {
                     addr: *addr,
@@ -258,7 +396,8 @@ impl Sim {
                 })
             }
             Request::WriteSingleRegister { addr, value } => {
-                let a = Self::in_range(self.holding.len(), *addr, 1)?;
+                let a = Self::check_area(self.ranges.as_ref(), 2, self.holding.len(), *addr, 1)?;
+                Self::check_write(self.ranges.as_ref(), 2, *addr, 1)?;
                 self.holding[a] = *value;
                 Ok(Response::SingleRegister {
                     addr: *addr,
@@ -266,7 +405,8 @@ impl Sim {
                 })
             }
             Request::WriteMultipleCoils { addr, values } => {
-                let a = Self::in_range(self.coils.len(), *addr, values.len() as u16)?;
+                let a = Self::check_area(self.ranges.as_ref(), 0, self.coils.len(), *addr, values.len() as u16)?;
+                Self::check_write(self.ranges.as_ref(), 0, *addr, values.len() as u16)?;
                 self.coils[a..a + values.len()].copy_from_slice(values);
                 Ok(Response::Written {
                     addr: *addr,
@@ -274,7 +414,8 @@ impl Sim {
                 })
             }
             Request::WriteMultipleRegisters { addr, values } => {
-                let a = Self::in_range(self.holding.len(), *addr, values.len() as u16)?;
+                let a = Self::check_area(self.ranges.as_ref(), 2, self.holding.len(), *addr, values.len() as u16)?;
+                Self::check_write(self.ranges.as_ref(), 2, *addr, values.len() as u16)?;
                 self.holding[a..a + values.len()].copy_from_slice(values);
                 Ok(Response::Written {
                     addr: *addr,
@@ -286,7 +427,8 @@ impl Sim {
                 and_mask,
                 or_mask,
             } => {
-                let a = Self::in_range(self.holding.len(), *addr, 1)?;
+                let a = Self::check_area(self.ranges.as_ref(), 2, self.holding.len(), *addr, 1)?;
+                Self::check_write(self.ranges.as_ref(), 2, *addr, 1)?;
                 let cur = self.holding[a];
                 self.holding[a] = (cur & and_mask) | (or_mask & !and_mask);
                 Ok(Response::MaskWritten {
@@ -301,10 +443,16 @@ impl Sim {
                 write_addr,
                 write_values,
             } => {
-                let wa =
-                    Self::in_range(self.holding.len(), *write_addr, write_values.len() as u16)?;
+                let wa = Self::check_area(
+                    self.ranges.as_ref(),
+                    2,
+                    self.holding.len(),
+                    *write_addr,
+                    write_values.len() as u16,
+                )?;
+                Self::check_write(self.ranges.as_ref(), 2, *write_addr, write_values.len() as u16)?;
                 self.holding[wa..wa + write_values.len()].copy_from_slice(write_values);
-                let ra = Self::in_range(self.holding.len(), *read_addr, *read_qty)?;
+                let ra = Self::check_area(self.ranges.as_ref(), 2, self.holding.len(), *read_addr, *read_qty)?;
                 Ok(Response::Registers(
                     self.holding[ra..ra + *read_qty as usize].to_vec(),
                 ))
@@ -540,3 +688,46 @@ mod bank_tests {
         }
     }
 }
+
+    #[test]
+    fn area_ranges_limit_reads_and_writes() {
+        // П. 8: слейв с разметкой — FC3 валиден только в диапазонах, запись
+        // разрешена только в RW; input всегда только чтение.
+        let mut b = SimBank::new();
+        b.add_unit_layout(5, DataSizes::uniform(50), AreaRanges {
+            coils: vec![],
+            discrete: vec![],
+            holding: vec![
+                RangeSpec { start: 34, qty: 56, writable: true },   // 34-89
+                RangeSpec { start: 105, qty: 107, writable: true }, // 105-211
+            ],
+            input: vec![RangeSpec { start: 12, qty: 34, writable: false }],
+        });
+        // Чтение внутри RW-диапазона — ок; в дырке 90-104 — exception 02.
+        assert!(b.apply(5, &Request::ReadHoldingRegisters { addr: 34, qty: 10 }).unwrap().is_ok());
+        assert!(matches!(
+            b.apply(5, &Request::ReadHoldingRegisters { addr: 90, qty: 4 }).unwrap(),
+            Err(ExceptionCode::IllegalDataAddress)
+        ));
+        // Запись в RW-диапазон — ок; во вне — exception 02.
+        assert!(b.apply(5, &Request::WriteSingleRegister { addr: 40, value: 7 }).unwrap().is_ok());
+        assert!(matches!(
+            b.apply(5, &Request::WriteSingleRegister { addr: 250, value: 1 }).unwrap(),
+            Err(ExceptionCode::IllegalDataAddress)
+        ));
+        // FC4 внутри своего диапазона читается, снаружи — exception.
+        assert!(b.apply(5, &Request::ReadInputRegisters { addr: 12, qty: 4 }).unwrap().is_ok());
+        assert!(matches!(
+            b.apply(5, &Request::ReadInputRegisters { addr: 50, qty: 1 }).unwrap(),
+            Err(ExceptionCode::IllegalDataAddress)
+        ));
+        // Массив дорастает до конца дальнего диапазона области (50 → 212),
+        // но не до 65536; input — до max(50, 46) = 50.
+        let sim = b.get(5).unwrap();
+        assert_eq!(sim.holding.len(), 212);
+        assert_eq!(sim.input.len(), 50);
+        // Без разметки — прежнее поведение: вся область, запись всюду.
+        let mut b2 = SimBank::new();
+        b2.add_unit(1, DataSizes::uniform(100));
+        assert!(b2.apply(1, &Request::WriteSingleRegister { addr: 99, value: 1 }).unwrap().is_ok());
+    }

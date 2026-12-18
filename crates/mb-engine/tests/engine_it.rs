@@ -651,3 +651,78 @@ fn write_limits_reject_out_of_range_values() {
     let snap = eng.snapshot();
     assert_eq!(snap.polls[0].rows[0].value, 250.0, "допустимая запись дошла");
 }
+
+#[test]
+fn multiple_matching_rules_all_become_alarm_cards() {
+    // Отзыв v0.2: на одном регистре сработало НЕСКОЛЬКО правил — панель
+    // аварий показывает КАЖДОЕ, а не только первое; стиль — по приоритету
+    // первого правила с явными цветами (Modbus Poll branch semantics).
+    let mut sim = Sim::new(1);
+    sim.holding[0] = 150; // совпадают ОБА правила: >100 и >50
+    let server = serve(sim, "127.0.0.1:0").expect("bind");
+    let mut p = poll("c1");
+    let r1 = hot_rule(); // Critical, T > 100, красный фон (id 1, offset 0)
+    let mut r2 = hot_rule();
+    r2.id = 2;
+    r2.name = "Выше нормы".into();
+    r2.severity = Some(Severity::Warning);
+    r2.message = Some("выше 50".into());
+    r2.fg = None;
+    r2.bg = None;
+    r2.blink = false;
+    r2.cond = Cond::Gt { v: 50 };
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![p],
+        vec![r1, r2],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let snap = eng.snapshot();
+    let row = &snap.polls[0].rows[0];
+    // Оба правила в карточках: hihi (Critical) и hi (Warning) с их сообщениями.
+    assert!(
+        row.alarms.iter().any(|h| h.level == "hihi" && h.msg.contains("ПЕРЕГРЕВ")),
+        "первое правило — карточка: {:?}",
+        row.alarms
+    );
+    assert!(
+        row.alarms.iter().any(|h| h.level == "hi" && h.msg.contains("выше 50")),
+        "второе правило тоже карточка: {:?}",
+        row.alarms
+    );
+    // Итоговый уровень строки — самый тяжёлый из сработавших.
+    assert_eq!(row.alarm_level, "hihi");
+    // Стиль — от первого правила с явными цветами (r1), а не от severity-палитры.
+    assert_eq!(row.bg.as_deref(), Some("#ef4444"));
+}
+
+#[test]
+fn second_matching_rule_fires_alone_still_shows() {
+    // Значение под первым порогом, но над вторым: карточка ВТОРОГО правила
+    // видна и без первого (раньше терялась, т.к. бралось только первое).
+    let mut sim = Sim::new(1);
+    sim.holding[0] = 70;
+    let server = serve(sim, "127.0.0.1:0").expect("bind");
+    let r1 = hot_rule();
+    let mut r2 = hot_rule();
+    r2.id = 2;
+    r2.name = "Выше нормы".into();
+    r2.severity = Some(Severity::Warning);
+    r2.message = Some("выше 50".into());
+    r2.cond = Cond::Gt { v: 50 };
+    let eng = Engine::start(
+        vec![conn("c1", ConnKind::Tcp, server.addr.port())],
+        vec![poll("c1")],
+        vec![r1, r2],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let snap = eng.snapshot();
+    let row = &snap.polls[0].rows[0];
+    assert_eq!(row.alarm_level, "hi", "сработало только второе правило");
+    assert!(
+        row.alarms.iter().any(|h| h.level == "hi" && h.msg.contains("выше 50")),
+        "карточка второго правила: {:?}",
+        row.alarms
+    );
+    assert!(!row.alarms.iter().any(|h| h.level == "hihi"), "первое не сработало");
+}

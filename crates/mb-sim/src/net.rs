@@ -567,7 +567,15 @@ fn process_serial_buf<T: LineBackend>(
                     };
                     if let (Some(u), Some(p)) = (runit, rpdu.as_deref()) {
                         let (func, _ok, text) = pdu_desc(p);
-                        log_push(&log.map(|l| Arc::clone(l)), "RX", func, Some(u), true, text);
+                        log_push_hex(
+                            &log.map(|l| Arc::clone(l)),
+                            "RX",
+                            func,
+                            Some(u),
+                            true,
+                            text,
+                            &hex_of(&frame),
+                        );
                     }
                     let (rep, d) = target.reply_rtu(&frame);
                     if let Some(out) = rep {
@@ -578,9 +586,25 @@ fn process_serial_buf<T: LineBackend>(
                         match txp {
                             Some(p) => {
                                 let (func, ok, text) = pdu_desc(&p);
-                                log_push(&log.map(|l| Arc::clone(l)), "TX", func, runit, ok, text);
+                                log_push_hex(
+                                    &log.map(|l| Arc::clone(l)),
+                                    "TX",
+                                    func,
+                                    runit,
+                                    ok,
+                                    text,
+                                    &hex_of(&out),
+                                );
                             }
-                            None => log_push(&log.map(|l| Arc::clone(l)), "TX", None, runit, false, "ответ не разобран".into()),
+                            None => log_push_hex(
+                                &log.map(|l| Arc::clone(l)),
+                                "TX",
+                                None,
+                                runit,
+                                false,
+                                "ответ не разобран".into(),
+                                &hex_of(&out),
+                            ),
                         }
                         replies.push(out);
                     } else if let Some(u) = runit {
@@ -999,6 +1023,18 @@ pub struct SimLogEntry {
     /// true — нормальный ответ; false — exception/молчание/мусор.
     pub ok: bool,
     pub text: String,
+    /// Фактические байты кадра в hex (п. 7: сырой монитор — только байты).
+    /// Пусто — системная строка без кадра (молчание, мусор линии).
+    pub hex: String,
+}
+
+/// Байты кадра в hex-строке «11 03 00 02 00 0B 85 C2».
+pub fn hex_of(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for b in bytes {
+        s.push_str(&format!("{b:02X} "));
+    }
+    s.trim_end().to_string()
 }
 
 /// Кольцевой буфер raw-монитора (общий между сервером и UI-командой).
@@ -1017,7 +1053,20 @@ fn now_ms() -> u64 {
 }
 
 /// Дописать строку монитора; буфер не роняет сервер при отравленном мьютексе.
+/// `hex` — байты кадра (пусто для системных строк без кадра).
 fn log_push(log: &Option<SimLog>, dir: &'static str, func: Option<u8>, unit: Option<u8>, ok: bool, text: String) {
+    log_push_hex(log, dir, func, unit, ok, text, "")
+}
+
+fn log_push_hex(
+    log: &Option<SimLog>,
+    dir: &'static str,
+    func: Option<u8>,
+    unit: Option<u8>,
+    ok: bool,
+    text: String,
+    hex: &str,
+) {
     if let Some(l) = log {
         if let Ok(mut g) = l.lock() {
             g.push_front(SimLogEntry {
@@ -1027,6 +1076,7 @@ fn log_push(log: &Option<SimLog>, dir: &'static str, func: Option<u8>, unit: Opt
                 unit,
                 ok,
                 text,
+                hex: hex.to_string(),
             });
             while g.len() > 500 {
                 g.pop_back();
@@ -1229,9 +1279,10 @@ fn serve_conn_bank(
             };
             if let (Some(u), Some(p)) = (unit, pdu.as_deref()) {
                 let (func, _ok, text) = pdu_desc(p);
-                log_push(&log, "RX", func, Some(u), true, text);
+                log_push_hex(&log, "RX", func, Some(u), true, text, &hex_of(&frame));
             } else {
-                log_push(&log, "RX", None, None, false, "неразборный кадр".into());
+                // Битый/широковещательный кадр: байты видны в мониторе (п. 7).
+                log_push_hex(&log, "RX", None, None, false, "неразборный кадр".into(), &hex_of(&frame));
             }
             let (out, delay_ms, known) = {
                 let mut g = match bank.lock() {
@@ -1255,9 +1306,9 @@ fn serve_conn_bank(
                 match txp {
                     Some(p) => {
                         let (func, ok, text) = pdu_desc(&p);
-                        log_push(&log, "TX", func, unit, ok, text);
+                        log_push_hex(&log, "TX", func, unit, ok, text, &hex_of(&out));
                     }
-                    None => log_push(&log, "TX", None, unit, false, "ответ не разобран".into()),
+                    None => log_push_hex(&log, "TX", None, unit, false, "ответ не разобран".into(), &hex_of(&out)),
                 }
                 if stream.write_all(&out).is_err() {
                     return Ok(());

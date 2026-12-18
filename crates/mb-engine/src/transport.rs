@@ -11,10 +11,53 @@ use mb_proto::{ascii, mbap, rtu};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Одна сырая линия обмена: направление + hex-байты кадра. Сырой монитор
+/// показывает только фактические байты на проводе (отзыв v0.2, п. 7) —
+/// включая эхо 2-проводной линии и мусор.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RawFrame {
+    pub ts_ms: u64,
+    pub dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub func: Option<u8>,
+    pub hex: String,
+}
+
+/// Кольцевой буфер сырых кадров, общий между транспортами и движком.
+pub type RawSink = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<RawFrame>>>;
+
+/// Положить кадр в кольцо (ёмкость 2000, старые вытесняются).
+pub fn push_raw(sink: &RawSink, dir: &str, unit: Option<u8>, func: Option<u8>, bytes: &[u8]) {
+    let mut hex = String::with_capacity(bytes.len() * 3 + 1);
+    for b in bytes {
+        hex.push_str(&format!("{b:02X} "));
+    }
+    let frame = RawFrame {
+        ts_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        dir: dir.into(),
+        unit,
+        func,
+        hex: hex.trim_end().to_string(),
+    };
+    if let Ok(mut q) = sink.lock() {
+        q.push_front(frame);
+        while q.len() > 2000 {
+            q.pop_back();
+        }
+    }
+}
 
 pub trait Transport: Send {
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError>;
+    /// Подключить сбор сырых кадров (сырой монитор); None — отключить.
+    fn set_raw(&mut self, _sink: Option<RawSink>) {}
 }
 
 fn io_err(e: std::io::Error) -> ProtoError {
@@ -26,6 +69,7 @@ fn io_err(e: std::io::Error) -> ProtoError {
 pub struct TcpTransport {
     stream: TcpStream,
     tx: u16,
+    raw: Option<RawSink>,
 }
 
 impl TcpTransport {
@@ -41,11 +85,14 @@ impl TcpTransport {
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
             .and_then(|_| stream.set_nodelay(true))
             .map_err(io_err)?;
-        Ok(Self { stream, tx: 0 })
+        Ok(Self { stream, tx: 0, raw: None })
     }
 }
 
 impl Transport for TcpTransport {
+    fn set_raw(&mut self, sink: Option<RawSink>) {
+        self.raw = sink;
+    }
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
         self.tx = self.tx.wrapping_add(1);
         let frame = mbap::MbapFrame {
@@ -53,8 +100,12 @@ impl Transport for TcpTransport {
             unit,
             pdu: pdu.to_vec(),
         };
+        let tx_bytes = frame.encode();
+        if let Some(s) = &self.raw {
+            push_raw(s, "TX", Some(unit), pdu.first().copied(), &tx_bytes);
+        }
         self.stream
-            .write_all(&frame.encode())
+            .write_all(&tx_bytes)
             .and_then(|_| self.stream.flush())
             .map_err(io_err)?;
         let mut header = [0u8; 6];
@@ -64,6 +115,10 @@ impl Transport for TcpTransport {
         self.stream.read_exact(&mut rest).map_err(io_err)?;
         let mut full = header.to_vec();
         full.extend_from_slice(&rest);
+        // RX: фактические байты на проводе — до разбора (битые кадры видны).
+        if let Some(s) = &self.raw {
+            push_raw(s, "RX", Some(unit), full.get(7).copied(), &full);
+        }
         Ok(mbap::parse(&full)?.pdu)
     }
 }
@@ -72,6 +127,7 @@ impl Transport for TcpTransport {
 
 pub struct RtuOverTcpTransport {
     stream: TcpStream,
+    raw: Option<RawSink>,
 }
 
 impl RtuOverTcpTransport {
@@ -86,13 +142,16 @@ impl RtuOverTcpTransport {
             .set_read_timeout(Some(timeout))
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
             .map_err(io_err)?;
-        Ok(Self { stream })
+        Ok(Self { stream, raw: None })
     }
 }
 
 impl Transport for RtuOverTcpTransport {
+    fn set_raw(&mut self, sink: Option<RawSink>) {
+        self.raw = sink;
+    }
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
-        rtu_call(&mut self.stream, unit, pdu)
+        rtu_call(&mut self.stream, unit, pdu, self.raw.as_ref())
     }
 }
 
@@ -102,6 +161,7 @@ pub struct RtuSerialTransport {
     port: Box<dyn serialport::SerialPort>,
     /// Overall response wait used by the echo-tolerant read loop.
     timeout: Duration,
+    raw: Option<RawSink>,
 }
 
 fn parity_of(s: &str) -> serialport::Parity {
@@ -144,13 +204,17 @@ impl RtuSerialTransport {
         Ok(Self {
             port,
             timeout: Duration::from_millis(conn.timeout_ms.max(50) as u64),
+            raw: None,
         })
     }
 }
 
 impl Transport for RtuSerialTransport {
+    fn set_raw(&mut self, sink: Option<RawSink>) {
+        self.raw = sink;
+    }
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
-        rtu_call_echo(&mut self.port, unit, pdu, self.timeout)
+        rtu_call_echo(&mut self.port, unit, pdu, self.timeout, self.raw.as_ref())
     }
 }
 
@@ -180,6 +244,7 @@ fn serial_open_error(e: &serialport::Error, port: &str) -> String {
 
 pub struct AsciiSerialTransport {
     port: Box<dyn serialport::SerialPort>,
+    raw: Option<RawSink>,
 }
 
 impl AsciiSerialTransport {
@@ -192,18 +257,22 @@ impl AsciiSerialTransport {
             .timeout(Duration::from_millis(conn.timeout_ms.max(50) as u64))
             .open()
             .map_err(|e| ProtoError::Io(format!("open {}: {e}", s.port)))?;
-        Ok(Self { port })
+        Ok(Self { port, raw: None })
     }
 }
 
 impl Transport for AsciiSerialTransport {
+    fn set_raw(&mut self, sink: Option<RawSink>) {
+        self.raw = sink;
+    }
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
-        ascii_call(&mut self.port, unit, pdu)
+        ascii_call(&mut self.port, unit, pdu, self.raw.as_ref())
     }
 }
 
 pub struct AsciiOverTcpTransport {
     stream: TcpStream,
+    raw: Option<RawSink>,
 }
 
 impl AsciiOverTcpTransport {
@@ -218,21 +287,33 @@ impl AsciiOverTcpTransport {
             .set_read_timeout(Some(timeout))
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
             .map_err(io_err)?;
-        Ok(Self { stream })
+        Ok(Self { stream, raw: None })
     }
 }
 
 impl Transport for AsciiOverTcpTransport {
+    fn set_raw(&mut self, sink: Option<RawSink>) {
+        self.raw = sink;
+    }
     fn call(&mut self, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
-        ascii_call(&mut self.stream, unit, pdu)
+        ascii_call(&mut self.stream, unit, pdu, self.raw.as_ref())
     }
 }
 
 // ---------------------------------------------------------------- RTU framing
 
 /// Shared RTU request/response over any blocking duplex (serial or TCP).
-pub fn rtu_call<R: Read + Write>(io: &mut R, unit: u8, pdu: &[u8]) -> Result<Vec<u8>, ProtoError> {
+/// `raw` — сбор фактических байтов (TX-запрос и RX-ответ целиком, с CRC).
+pub fn rtu_call<R: Read + Write>(
+    io: &mut R,
+    unit: u8,
+    pdu: &[u8],
+    raw: Option<&RawSink>,
+) -> Result<Vec<u8>, ProtoError> {
     let frame = rtu::encode(unit, pdu);
+    if let Some(s) = raw {
+        push_raw(s, "TX", Some(unit), pdu.first().copied(), &frame);
+    }
     io.write_all(&frame)
         .and_then(|_| io.flush())
         .map_err(io_err)?;
@@ -255,6 +336,10 @@ pub fn rtu_call<R: Read + Write>(io: &mut R, unit: u8, pdu: &[u8]) -> Result<Vec
     }
     read_into(io, &mut buf, 2)?; // CRC
 
+    // RX до разбора: битый кадр тоже виден в сыром мониторе.
+    if let Some(s) = raw {
+        push_raw(s, "RX", Some(unit), Some(func), &buf);
+    }
     let (_unit_rx, out) = rtu::parse(&buf)?;
     Ok(out)
 }
@@ -311,8 +396,12 @@ pub fn rtu_call_echo<R: Read + Write>(
     unit: u8,
     pdu: &[u8],
     timeout: Duration,
+    raw: Option<&RawSink>,
 ) -> Result<Vec<u8>, ProtoError> {
     let frame = rtu::encode(unit, pdu);
+    if let Some(s) = raw {
+        push_raw(s, "TX", Some(unit), pdu.first().copied(), &frame);
+    }
     io.write_all(&frame)
         .and_then(|_| io.flush())
         .map_err(io_err)?;
@@ -321,17 +410,23 @@ pub fn rtu_call_echo<R: Read + Write>(
     let mut rx: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 512];
     let mut grace: Option<Instant> = None;
-    // Only FC5/6 responses are byte-identical to the request (see doc).
+    // Только FC5/6-ответы совпадают с запросом байт-в-байт (см. doc).
     let write_resp = matches!(pdu.first(), Some(5 | 6));
     loop {
         if Instant::now() >= deadline {
+            // Тишина на линии — но что успело прилететь, видно в мониторе.
+            if let Some(s) = raw {
+                if !rx.is_empty() {
+                    push_raw(s, "RX", Some(unit), rx.get(1).copied(), &rx);
+                }
+            }
             return Err(ProtoError::Io("timeout waiting for RTU response".into()));
         }
         match io.read(&mut tmp) {
             Ok(0) => thread::sleep(Duration::from_millis(2)),
             Ok(n) => {
                 rx.extend_from_slice(&tmp[..n]);
-                grace = None; // the line is still talking — reset the window
+                grace = None; // линия ещё говорит — сбрасываем окно
             }
             Err(ref e)
                 if e.kind() == std::io::ErrorKind::TimedOut
@@ -347,6 +442,10 @@ pub fn rtu_call_echo<R: Read + Write>(
             if let Some(need) = rtu_resp_frame_len(tail) {
                 if tail.len() >= need {
                     if let Ok((_u, out)) = rtu::parse(&tail[..need]) {
+                        // Эхо 2-проводной линии — тоже фактические байты.
+                        if let Some(s) = raw {
+                            push_raw(s, "RX", Some(unit), rx.get(1).copied(), &rx);
+                        }
                         return Ok(out);
                     }
                 }
@@ -360,9 +459,15 @@ pub fn rtu_call_echo<R: Read + Write>(
                         // Ambiguous FC5/6 frame — wait out the grace window.
                         let g = grace.get_or_insert(Instant::now() + Duration::from_millis(50));
                         if Instant::now() >= *g {
+                            if let Some(s) = raw {
+                                push_raw(s, "RX", Some(unit), rx.get(1).copied(), &rx);
+                            }
                             return Ok(out);
                         }
                     } else {
+                        if let Some(s) = raw {
+                            push_raw(s, "RX", Some(unit), rx.get(1).copied(), &rx);
+                        }
                         return Ok(out);
                     }
                 }
@@ -381,8 +486,12 @@ pub fn ascii_call<R: Read + Write>(
     io: &mut R,
     unit: u8,
     pdu: &[u8],
+    raw: Option<&RawSink>,
 ) -> Result<Vec<u8>, ProtoError> {
     let frame = ascii::encode(unit, pdu);
+    if let Some(s) = raw {
+        push_raw(s, "TX", Some(unit), pdu.first().copied(), &frame);
+    }
     io.write_all(&frame)
         .and_then(|_| io.flush())
         .map_err(io_err)?;
@@ -398,6 +507,9 @@ pub fn ascii_call<R: Read + Write>(
         if buf.len() > 1024 {
             return Err(ProtoError::Truncated);
         }
+    }
+    if let Some(s) = raw {
+        push_raw(s, "RX", Some(unit), buf.get(1).copied(), &buf);
     }
     let (unit_rx, out) = ascii::parse(&buf)?;
     if unit_rx != unit {
@@ -466,7 +578,7 @@ mod tests {
             tx: Vec::new(),
         };
         let req = Request::ReadHoldingRegisters { addr: 0, qty: 2 };
-        let out = rtu_call(&mut io, 0x01, &req.encode()).expect("rtu call");
+        let out = rtu_call(&mut io, 0x01, &req.encode(), None).expect("rtu call");
         assert_eq!(
             decode_response(&out).unwrap(),
             Response::Registers(vec![16, 20])
@@ -484,7 +596,7 @@ mod tests {
             tx: Vec::new(),
         };
         let req = Request::ReadHoldingRegisters { addr: 0, qty: 2 };
-        let out = rtu_call(&mut io, 0x01, &req.encode()).unwrap();
+        let out = rtu_call(&mut io, 0x01, &req.encode(), None).unwrap();
         assert!(matches!(
             decode_response(&out),
             Err(ProtoError::Exception(_))
@@ -508,7 +620,7 @@ mod tests {
             tx: Vec::new(),
         };
         let req = Request::ReadHoldingRegisters { addr: 0x6B, qty: 2 };
-        let out = ascii_call(&mut io, 0x11, &req.encode()).expect("ascii call");
+        let out = ascii_call(&mut io, 0x11, &req.encode(), None).expect("ascii call");
         assert_eq!(
             decode_response(&out).unwrap(),
             Response::Registers(vec![774, 34667])
@@ -525,7 +637,7 @@ mod tests {
             tx: Vec::new(),
         };
         let req = Request::ReadHoldingRegisters { addr: 0, qty: 1 };
-        let out = ascii_call(&mut io, 0x01, &req.encode());
+        let out = ascii_call(&mut io, 0x01, &req.encode(), None);
         assert!(out.is_err());
     }
 
@@ -567,7 +679,7 @@ mod tests {
             rx: Cursor::new([&frame[..], &resp[..]].concat()),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400))
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400), None)
             .expect("echo must be stripped");
         assert_eq!(
             decode_response(&out).unwrap(),
@@ -584,7 +696,7 @@ mod tests {
             rx: Cursor::new(resp),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400))
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400), None)
             .expect("plain response");
         assert_eq!(
             decode_response(&out).unwrap(),
@@ -605,7 +717,7 @@ mod tests {
             rx: Cursor::new(frame.clone()),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400))
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400), None)
             .expect("FC6 response == request must still parse");
         assert_eq!(out, req.encode());
 
@@ -614,7 +726,7 @@ mod tests {
             rx: Cursor::new([&frame[..], &frame[..]].concat()),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400))
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(400), None)
             .expect("echo + FC6 response");
         assert_eq!(out, req.encode());
     }
@@ -626,7 +738,7 @@ mod tests {
             rx: Cursor::new(Vec::new()),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(120));
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(120), None);
         assert!(out.is_err(), "silent line must end in a timeout");
     }
 
@@ -638,7 +750,7 @@ mod tests {
             rx: Cursor::new(vec![0xDE; 64]),
             tx: Vec::new(),
         };
-        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(120));
+        let out = rtu_call_echo(&mut io, 0x01, &req.encode(), Duration::from_millis(120), None);
         assert!(out.is_err());
     }
 }
