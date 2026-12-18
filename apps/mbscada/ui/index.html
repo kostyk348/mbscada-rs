@@ -319,16 +319,17 @@
             <summary data-i="sl_polls_add">+ Диапазон</summary>
             <form id="slPollForm" class="form">
               <label><span data-i="f_name">Имя</span> <input id="slPollName" value="Диапазон 1" /></label>
-              <label><span data-i="sl_col_id">ID</span> <input id="slPollUnit" type="number" min="0" max="247" value="1" /></label>
-              <label><span data-i="sl_range_area">Область</span>
+              <label><span data-i="f_slave_poll">Slave ID</span> <input id="slPollUnit" type="number" min="0" max="247" value="1" /></label>
+              <label><span data-i="f_func">Функция</span>
                 <select id="slPollArea">
                   <option value="holding">03 Holding</option>
                   <option value="input">04 Input</option>
                   <option value="coils">01 Coils</option>
                   <option value="discrete">02 Discrete</option>
                 </select></label>
-              <label><span data-i="sl_addr">Начало</span> <input id="slPollStart" type="number" min="0" max="65535" value="0" /></label>
-              <label><span data-i="sl_qty">Кол-во</span> <input id="slPollQty" type="number" min="1" max="65536" value="16" /></label>
+              <label><span data-i="f_addr">Адрес</span> <input id="slPollStart" type="number" min="0" max="65535" value="0" /></label>
+              <label><span data-i="f_qty">Кол-во</span> <input id="slPollQty" type="number" min="1" max="65536" value="16" /></label>
+              <label><span data-i="f_fmt">Формат</span> <select id="slPollFmt"></select></label>
               <label class="check" title="для 03 Holding и 01 Coils: мастер может писать; 04 Input и 02 Discrete всегда только чтение">
                 <input id="slPollRW" type="checkbox" checked /> <span data-i="sl_poll_rw">запись разрешена (RW)</span></label>
               <div class="formbtns">
