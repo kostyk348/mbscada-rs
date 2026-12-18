@@ -650,3 +650,32 @@ table.report tr.ok td:first-child { color: var(--ok); }
 table.report tr.bad td:first-child { color: var(--crit); }
 table.report tr.info td:first-child { color: var(--accent); }
 table.report tr.dim td:first-child { color: var(--muted); }
+
+/* ── П. 4 (v0.2): слой плавающих таблиц вне вкладок ─────────────────────── */
+#floatLayer { position: fixed; inset: 0; pointer-events: none; z-index: 70; }
+#floatLayer > .card { pointer-events: auto; box-shadow: 0 10px 40px rgba(0, 0, 0, .55); }
+/* ── П. 9: рельса по вкладкам — мастер-панели скрыты на схеме/слейве,
+      слейв-соединение видно только на вкладке слейва ────────────────────── */
+body.tab-schema .masterOnly, body.tab-slave .masterOnly { display: none; }
+body.tab-tables .slaveOnly, body.tab-schema .slaveOnly,
+body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
+/* ── П. 6: сканер как вкладка ────────────────────────────────────────────── */
+.scan-wrap { display: flex; gap: 10px; padding: 10px; align-items: flex-start; flex-wrap: wrap; }
+.scan-col { flex: 0 0 340px; display: flex; flex-direction: column; gap: 10px; min-width: 280px; }
+.scan-col.scan-wide-col { flex: 1 1 380px; min-width: 320px; }
+.scan-bauds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px; }
+.scan-pair { display: flex; gap: 8px; }
+.scan-pair label { flex: 1; }
+.scan-res h3 { display: flex; gap: 8px; align-items: baseline; }
+.scan-list { max-height: 50vh; overflow: auto; }
+.scan-progress { height: 12px; background: var(--field-bg); border: 1px solid var(--line-strong);
+  border-radius: 6px; margin: 8px 0 4px; position: relative; overflow: hidden; }
+.scan-progress #scanProgBar { height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+.scan-progress #scanProgPct { position: absolute; right: 6px; top: -1px; font-size: 11px; }
+/* ── П. 3: закреплённый монитор таскается и тянется за угол ─────────────── */
+#monResize { display: none; }
+#viewMonitor.pinned #monResize { display: block; position: absolute; right: 0; bottom: 0;
+  width: 18px; height: 18px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, var(--line-strong) 50%); }
+.monpin.on { border-color: var(--accent); color: var(--accent); }
+.monohex { font-family: ui-monospace, monospace; letter-spacing: .4px; }

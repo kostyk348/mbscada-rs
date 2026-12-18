@@ -301,8 +301,29 @@ fn def_area_size() -> usize {
     65536
 }
 
+/// Диапазон регистров устройства («опросы слейв», п. 8): область, начало,
+/// количество и доступ. Coils/holding могут быть RW; input/discrete — только
+/// чтение (поле writable у них игнорируется движком).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SlaveRangeDto {
+    /// "coils" | "discrete" | "holding" | "input"
+    area: String,
+    #[serde(default)]
+    start: u16,
+    #[serde(default = "def_range_qty")]
+    qty: u16,
+    #[serde(default)]
+    writable: bool,
+}
+
+fn def_range_qty() -> u16 {
+    1
+}
+
 /// Устройство на шине (отзыв v1.13): свой ID, размер областей и error simulator —
-/// задержка ответа, молчание, принудительный exception.
+/// задержка ответа, молчание, принудительный exception. С v1.19 — ещё и
+/// разметка диапазонов по областям (мастер-подобные «опросы слейв»).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SlaveUnitDto {
@@ -317,6 +338,9 @@ struct SlaveUnitDto {
     /// Код принудительного exception (1..=11); 0/None — норма.
     #[serde(default)]
     exc: Option<u8>,
+    /// Диапазоны валидных адресов по областям (пусто → вся область 0..size).
+    #[serde(default)]
+    ranges: Vec<SlaveRangeDto>,
 }
 
 impl SlaveUnitDto {
@@ -330,6 +354,23 @@ impl SlaveUnitDto {
         sim.delay_ms = self.delay_ms;
         sim.silent = self.silent;
         sim.force_exc = self.exc.filter(|x| (1..=11).contains(x));
+    }
+    fn to_ranges(&self) -> Option<mb_sim::AreaRanges> {
+        if self.ranges.is_empty() {
+            return None;
+        }
+        let mut r = mb_sim::AreaRanges::default();
+        for x in &self.ranges {
+            let spec = mb_sim::RangeSpec { start: x.start, qty: x.qty.max(1), writable: x.writable };
+            match x.area.as_str() {
+                "coils" => r.coils.push(spec),
+                "discrete" => r.discrete.push(spec),
+                "holding" => r.holding.push(spec),
+                "input" => r.input.push(spec),
+                _ => {}
+            }
+        }
+        Some(r)
     }
 }
 
@@ -381,7 +422,7 @@ fn slave_start(
         l.sort_unstable();
         l.dedup();
         for u in &l {
-            cfgs.push(SlaveUnitDto { unit: *u, size: None, delay_ms: 0, silent: false, exc: None });
+            cfgs.push(SlaveUnitDto { unit: *u, size: None, delay_ms: 0, silent: false, exc: None, ranges: Vec::new() });
         }
         l
     } else {
@@ -407,7 +448,12 @@ fn slave_start(
     let bank_struct = {
         let mut b = SimBank::new();
         for c in &cfgs {
-            let sim = b.add_unit(c.unit, c.sizes(area));
+            // Диапазоны (п. 8): заданы — устройство валидно только в них и
+            // пишет только в RW-диапазоны; не заданы — прежняя полная область.
+            let sim = match c.to_ranges() {
+                Some(r) => b.add_unit_layout(c.unit, c.sizes(area), r),
+                None => b.add_unit(c.unit, c.sizes(area)),
+            };
             c.apply(sim);
         }
         b
@@ -515,6 +561,8 @@ fn slave_log(slave: State<SlaveState>) -> Vec<SlaveLogDto> {
 }
 
 /// Строка объединённого сырого монитора (мастер + slave-симулятор, отзыв v1.13).
+/// С v1.19 — только фактические байты кадров (п. 7): `hex` непуст у кадров,
+/// `text` остаётся для системных строк (таймаут, молчание, мусор линии).
 #[derive(Clone, Serialize)]
 struct RawMonDto {
     src: String,
@@ -525,6 +573,8 @@ struct RawMonDto {
     addr: Option<u16>,
     ok: bool,
     text: String,
+    #[serde(default)]
+    hex: String,
 }
 
 /// Начальный адрес регистра из текста строки: «addr=10», «addr 10», «@10».
@@ -738,9 +788,28 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
         if let Some(e) = g.as_ref() {
             let snap = e.snapshot();
             let now = snap.ts_ms.min(u64::MAX as u128) as u64;
+            // Сырой монитор (п. 7): фактические байты кадров на проводе —
+            // запросы, ответы, exception-ответы, эхо; «N значений, 1.2 мс» и
+            // прочие информационные строки сюда больше не попадают.
+            for f in e.raw_frames().iter().take(500) {
+                fresh.push(RawMonDto {
+                    src: "master".into(),
+                    ts_ms: f.ts_ms,
+                    dir: f.dir.clone(),
+                    func: f.func,
+                    unit: f.unit,
+                    addr: None,
+                    ok: true,
+                    text: f.hex.clone(),
+                    hex: f.hex.clone(),
+                });
+            }
             for c in snap.log.iter().take(500) {
-                // Стабильное время записи: ts_ms из движка (раньше подставлялся
-                // «плавающий» ts снапшота, отчего время старых строк менялось).
+                // Ошибки связи (таймаут, ввод-вывод) остаются строками —
+                // байтов у них нет, а видеть их в отладке нужно.
+                if c.ok {
+                    continue;
+                }
                 let ts = if c.ts_ms > 0 { c.ts_ms } else { now };
                 fresh.push(RawMonDto {
                     src: "master".into(),
@@ -749,8 +818,9 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
                     func: c.func,
                     unit: c.unit,
                     addr: addr_from_text(&c.text),
-                    ok: c.ok,
+                    ok: false,
                     text: format!("{}: {}", c.conn, c.text),
+                    hex: String::new(),
                 });
             }
         }
@@ -770,6 +840,7 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
                             addr: addr_from_text(&e.text),
                             ok: e.ok,
                             text: e.text.clone(),
+                            hex: e.hex.clone(),
                         });
                     }
                 }
@@ -833,12 +904,14 @@ fn scan_units(
     start: u16,
     qty: u16,
     timeout_ms: u32,
+    retries: Option<u32>,
 ) -> Result<Vec<ProbeHitDto>, String> {
     let from = from.clamp(1, 247);
     let to = to.clamp(1, 247);
     if from > to {
         return Err("начальный Slave ID больше конечного".into());
     }
+    let retries = retries.unwrap_or(0).clamp(0, 3);
     let mut c = conn;
     c.timeout_ms = timeout_ms.clamp(20, 5000);
     let mut tr = mb_engine::open_transport(&c).map_err(|e| e.to_string())?;
@@ -846,12 +919,27 @@ fn scan_units(
         1 => mb_proto::pdu::Request::ReadCoils { addr: start, qty: qty.clamp(1, 2000) }.encode(),
         2 => mb_proto::pdu::Request::ReadDiscreteInputs { addr: start, qty: qty.clamp(1, 2000) }.encode(),
         4 => mb_proto::pdu::Request::ReadInputRegisters { addr: start, qty: qty.clamp(1, 125) }.encode(),
+        // П. 6: сканер умеет и FC17 Report Slave ID — отклик без регистров.
+        17 => mb_proto::pdu::Request::ReportSlaveId.encode(),
         _ => mb_proto::pdu::Request::ReadHoldingRegisters { addr: start, qty: qty.clamp(1, 125) }.encode(),
     };
     let mut hits = Vec::new();
     for u in from..=to {
         let t0 = std::time::Instant::now();
-        if let Ok(resp) = tr.call(u, &req) {
+        // Повтор по таймауту (п. 6): живой, но медленный узел не теряется;
+        // exception — честный ответ, повторять его не нужно.
+        let mut got = None;
+        for attempt in 0..=retries {
+            match tr.call(u, &req) {
+                Ok(r) => {
+                    got = Some(r);
+                    break;
+                }
+                Err(_) if attempt < retries => continue,
+                Err(_) => {}
+            }
+        }
+        if let Some(resp) = got {
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             match mb_proto::pdu::decode_response(&resp) {
                 Ok(_) => hits.push(ProbeHitDto { unit: u, ms, exc: false }),
