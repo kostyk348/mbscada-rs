@@ -770,6 +770,24 @@ async function updCheck(auto) {
   }
 }
 
+/** Версия сборки в шапке (v1.22.1): в Tauri — plugin:app|version, в
+    браузере/wasm — data-app-version из index.html. Сразу видно, какая
+    сборка запущена (претензии «ничего не поменялось» = старая сборка). */
+async function showAppVersion() {
+  const el = $("appVer");
+  if (!el) return;
+  let v = "";
+  try {
+    if (window.__TAURI && window.__TAURI.app && window.__TAURI.app.getVersion) {
+      v = await window.__TAURI.app.getVersion();
+    } else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+      v = await window.__TAURI_INTERNALS__.invoke("plugin:app|version");
+    }
+  } catch (e) { /* wasm/веб — берём из разметки */ }
+  if (!v) v = document.documentElement.dataset.appVersion || "";
+  if (v) el.textContent = "v" + v;
+}
+
 async function boot() {
   if (!Array.isArray(cfg.computed)) cfg.computed = [];
   if (!cfg.logfile) cfg.logfile = { enabled: false, path: "" };
@@ -799,6 +817,7 @@ async function boot() {
   // Fluent-локали (.ftl) грузятся до первой подстановки строк
   try { await window.i18nLoad(); } catch (e) { console.warn("i18n load:", e); }
   applyLangStatic();
+  showAppVersion();
   await refreshPorts();
   wireForms();
   await loadUiState();

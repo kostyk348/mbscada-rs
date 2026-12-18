@@ -690,3 +690,12 @@ body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
 /* ── v1.21.0: RO-ячейки таблиц опросов слейва ────────────────────────────── */
 .slin { width: 90px; }
 .slro { color: var(--muted); }
+
+/* Версия сборки в шапке (v1.22.1) */
+.appver {
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0.65;
+  white-space: nowrap;
+  user-select: text;
+}

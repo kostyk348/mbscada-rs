@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-app-version="1.22.1">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css" />
-    <link rel="stylesheet" href="theme.css" />
-    <link rel="stylesheet" href="bits.css" />
+    <link rel="stylesheet" href="styles.css?v=1.22.1" />
+    <link rel="stylesheet" href="theme.css?v=1.22.1" />
+    <link rel="stylesheet" href="bits.css?v=1.22.1" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -128,6 +128,7 @@
 
     <header class="topbar">
       <div class="brand">mb<span>SCADA</span></div>
+      <span id="appVer" class="appver"></span>
       <div id="connChips" class="chips"></div>
       <select id="langSel" class="addrmode" data-it="lang_title">
         <option value="ru">RU</option>
@@ -834,12 +835,12 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js"></script>
-    <script src="i18n.js"></script>
-    <script src="bits.js"></script>
-    <script src="slave-utils.js"></script>
-    <script src="trend.js"></script>
-    <script src="main.js"></script>
+    <script src="vendor/fluent-bundle.js?v=1.22.1"></script>
+    <script src="i18n.js?v=1.22.1"></script>
+    <script src="bits.js?v=1.22.1"></script>
+    <script src="slave-utils.js?v=1.22.1"></script>
+    <script src="trend.js?v=1.22.1"></script>
+    <script src="main.js?v=1.22.1"></script>
   
 </body>
 </html>
