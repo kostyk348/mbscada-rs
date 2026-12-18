@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-app-version="1.22.1">
+<html lang="ru" data-app-version="1.23.0">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=1.22.1" />
-    <link rel="stylesheet" href="theme.css?v=1.22.1" />
-    <link rel="stylesheet" href="bits.css?v=1.22.1" />
+    <link rel="stylesheet" href="styles.css?v=1.23.0" />
+    <link rel="stylesheet" href="theme.css?v=1.23.0" />
+    <link rel="stylesheet" href="bits.css?v=1.23.0" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -645,6 +645,7 @@
                 </div>
                 <label><span data-i="scan_func">Функция</span>
                   <select id="scanFunc">
+                    <option value="all">01–04 все функции</option>
                     <option value="3" selected>03 Read Holding</option>
                     <option value="4">04 Read Input</option>
                     <option value="1">01 Read Coils</option>
@@ -668,8 +669,10 @@
             </div>
           </div>
           <div class="scan-col scan-wide-col">
-            <div class="panel scan-res">
-              <h3><span data-i="scan_res">Результаты</span><span id="scanStatus" class="sub"></span></h3>
+            <div class="panel scan-res" id="scanResPanel">
+              <h3><span data-i="scan_res">Результаты</span><span id="scanStatus" class="sub"></span>
+                <span class="spacer"></span>
+                <button id="scanFloatBtn" class="fmtsel floatbtn" data-it="float_hint" title="открепить в плавающее окно (двигается за заголовок)">&#x25a6;</button></h3>
               <div id="scanList" class="scan-list"></div>
               <div class="scan-progress"><div id="scanProgBar"></div><span id="scanProgPct">0%</span></div>
               <div class="formbtns">
@@ -835,12 +838,12 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js?v=1.22.1"></script>
-    <script src="i18n.js?v=1.22.1"></script>
-    <script src="bits.js?v=1.22.1"></script>
-    <script src="slave-utils.js?v=1.22.1"></script>
-    <script src="trend.js?v=1.22.1"></script>
-    <script src="main.js?v=1.22.1"></script>
+    <script src="vendor/fluent-bundle.js?v=1.23.0"></script>
+    <script src="i18n.js?v=1.23.0"></script>
+    <script src="bits.js?v=1.23.0"></script>
+    <script src="slave-utils.js?v=1.23.0"></script>
+    <script src="trend.js?v=1.23.0"></script>
+    <script src="main.js?v=1.23.0"></script>
   
 </body>
 </html>

@@ -699,3 +699,15 @@ body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
   white-space: nowrap;
   user-select: text;
 }
+
+/* Плавающая панель результатов сканера + перетаскивание окон (v1.23) */
+.panel.floated {
+  position: fixed;
+  z-index: 45;
+  width: min(640px, 92vw);
+  max-height: 70vh;
+  overflow: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.panel.floated h3 { position: sticky; top: 0; background: var(--head-bg); }
+.card.floated .card-head, .panel.floated h3 { cursor: move; }

@@ -39,9 +39,13 @@
   // перед первой applyLangStatic().
   window.i18nLoad = function () {
     if (loading) return loading;
+    // Версия в URL: ?v=<версия сборки> — иначе WebView2 может отдать
+    // закэшированный старый .ftl без новых строк (сырые ключи в UI).
+    const de = document.documentElement;
+    const ver = encodeURIComponent((de && de.dataset && de.dataset.appVersion) || "1");
     loading = Promise.all(
       LOCALES.map((l) =>
-        fetch("locales/" + l + ".ftl")
+        fetch("locales/" + l + ".ftl?v=" + ver)
           .then((r) => {
             if (!r.ok) throw new Error("HTTP " + r.status + " для " + l + ".ftl");
             return r.text();

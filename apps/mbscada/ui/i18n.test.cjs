@@ -95,7 +95,8 @@ test("t() и i18nLoad(): fetch замокан, переключение язык
     document: { querySelectorAll: () => [], documentElement: {} },
     FluentBundle: FB, // вендоренный рантайм — глобал для i18n.js
     fetch: (url) => {
-      const l = String(url).match(/locales\/([a-z]+)\.ftl$/);
+      // URL может нести cache-bust «?v=<версия сборки>» (v1.23.0)
+      const l = String(url).match(/locales\/([a-z]+)\.ftl(\?v=[^&]*)?$/);
       assert.ok(l, "i18nLoad запросил неожиданный URL: " + url);
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(ftl[l[1]]) });
     },
