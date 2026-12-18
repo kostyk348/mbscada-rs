@@ -549,6 +549,7 @@ fn mqtt_publishes_changes_only() {
             keepalive_s: 30,
             topic_prefix: "plant".into(),
             timeout_ms: 1000,
+            ..Default::default()
         }),
     });
     std::thread::sleep(Duration::from_millis(500));

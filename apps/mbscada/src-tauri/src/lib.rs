@@ -41,6 +41,16 @@ struct MqttCfgDto {
     client_id: String,
     #[serde(default = "def_mqtt_prefix")]
     topic_prefix: String,
+    /// "plain" (default) or "sparkplug" (experimental Sparkplug B).
+    #[serde(default = "def_mqtt_mode")]
+    mode: String,
+    #[serde(default = "def_mqtt_group")]
+    group_id: String,
+    #[serde(default = "def_mqtt_edge")]
+    edge_node_id: String,
+    /// Empty = node metrics (NDATA); set = device metrics (DDATA).
+    #[serde(default)]
+    device_id: String,
 }
 
 fn def_mqtt_host() -> String {
@@ -55,6 +65,15 @@ fn def_mqtt_client() -> String {
 fn def_mqtt_prefix() -> String {
     "mbscada".into()
 }
+fn def_mqtt_mode() -> String {
+    "plain".into()
+}
+fn def_mqtt_group() -> String {
+    "mbSCADA".into()
+}
+fn def_mqtt_edge() -> String {
+    "mbscada".into()
+}
 
 impl Default for MqttCfgDto {
     fn default() -> Self {
@@ -64,6 +83,10 @@ impl Default for MqttCfgDto {
             port: def_mqtt_port(),
             client_id: def_mqtt_client(),
             topic_prefix: def_mqtt_prefix(),
+            mode: def_mqtt_mode(),
+            group_id: def_mqtt_group(),
+            edge_node_id: def_mqtt_edge(),
+            device_id: String::new(),
         }
     }
 }
@@ -892,6 +915,14 @@ fn restart(state: &AppState) {
                 keepalive_s: 30,
                 topic_prefix: cfg.mqtt.topic_prefix.trim().to_string(),
                 timeout_ms: 3000,
+                mode: if cfg.mqtt.mode == "sparkplug" {
+                    mb_engine::mqtt::MqttMode::Sparkplug
+                } else {
+                    mb_engine::mqtt::MqttMode::Plain
+                },
+                group_id: cfg.mqtt.group_id.trim().to_string(),
+                edge_node_id: cfg.mqtt.edge_node_id.trim().to_string(),
+                device_id: cfg.mqtt.device_id.trim().to_string(),
             })
         } else {
             None
@@ -1153,6 +1184,44 @@ fn dirs_home() -> Option<std::path::PathBuf> {
 #[tauri::command]
 fn import_paths(paths: Vec<String>) -> mb_engine::import::ImportResult {
     mb_engine::import::import_paths(paths)
+}
+
+/// SunSpec preset polls (experimental): Common + inverter 101/103
+/// (+ MPPT model 160 when `mppt_modules > 0`) from `base`.
+#[tauri::command]
+fn sunspec_polls(
+    base: u16,
+    common_len: u16,
+    inverter: u16,
+    mppt_modules: u16,
+    conn_id: String,
+    first_id: u32,
+) -> Vec<Poll> {
+    let preset = mb_engine::sunspec::SunSpecPreset {
+        base,
+        common_len,
+        inverter,
+        mppt_modules,
+    };
+    mb_engine::sunspec::preset_polls(&preset, &conn_id, first_id)
+}
+
+/// Demo SunSpec register image for the slave simulator.
+#[tauri::command]
+fn sunspec_sim_image(
+    base: u16,
+    common_len: u16,
+    inverter: u16,
+    mppt_modules: u16,
+    slave: u8,
+) -> Vec<(u16, u16)> {
+    let preset = mb_engine::sunspec::SunSpecPreset {
+        base,
+        common_len,
+        inverter,
+        mppt_modules,
+    };
+    mb_engine::sunspec::simulator_image(&preset, slave)
 }
 
 // ------------------------------------------------------------------ updater --
@@ -1683,6 +1752,8 @@ pub fn run() {
             log_lines,
             suggest_paths,
             import_paths,
+            sunspec_polls,
+            sunspec_sim_image,
             update_check,
             update_install,
             slave_start,

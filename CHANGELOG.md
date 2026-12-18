@@ -11,7 +11,25 @@ and commit dates — nothing is back-filled from memory.
 
 ## [Unreleased]
 
-Ничего после v1.18.1.
+### Added
+
+- **SunSpec-пресеты (экспериментально)**: модели 1 (Common), 101/103
+  (инвертор, integer + scale factors) и 160 (multiple MPPT) — готовые
+  опросы от базы `SunS` (по умолчанию 40000, длина Common 65/66), подписи
+  точек, имена состояния `St`, sentinel «not implemented»; демо-образ
+  регистров для slave-симулятора. Опросы показывают raw-значения с
+  подписанными рядом регистрами `*_SF` (инженерное значение =
+  raw × 10^SF; `mb_engine::sunspec::decode` применяет SF программно).
+  Не сертификация SunSpec и пока без полевой проверки на сертифицированном
+  инверторе.
+- **Sparkplug B в MQTT-публикаторе (экспериментально)**: топики
+  `spBv1.0/{group}/{NBIRTH|DBIRTH|NDATA|DDATA|DDEATH|NDEATH}/{edge}[/{device}]`,
+  protobuf-payload ручной кодировки (ноль зависимостей), birth-сертификаты
+  с алиасами метрик, данные по алиасам, `seq`/`bdSeq`, NDEATH как MQTT
+  will, корректные DDEATH/NDEATH при отключении. Включается в панели MQTT
+  (режим + group/edge/device; пустой device — node-метрики). Ограничения:
+  только публикация QoS 0, без TLS, без подписок NCMD/DCMD, без
+  DataSet/Template/PropertySet, без полевой проверки на Ignition.
 
 ## [1.18.1] — 2026-12-17
 

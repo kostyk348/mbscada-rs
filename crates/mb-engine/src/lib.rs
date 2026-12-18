@@ -21,6 +21,7 @@ pub mod import;
 pub mod mbmap;
 pub mod model;
 pub mod rules;
+pub mod sunspec;
 
 #[cfg(feature = "native")]
 pub mod engine;

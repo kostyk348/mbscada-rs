@@ -829,6 +829,10 @@ function mqttCfg() {
   if (g.port == null) g.port = 1883;
   if (!g.client_id) g.client_id = "mbscada";
   if (!g.topic_prefix) g.topic_prefix = "mbscada";
+  if (!g.mode) g.mode = "plain";
+  if (!g.group_id) g.group_id = "mbSCADA";
+  if (!g.edge_node_id) g.edge_node_id = "mbscada";
+  if (g.device_id == null) g.device_id = "";
   return g;
 }
 
@@ -866,6 +870,10 @@ async function loadUiState() {
     $("mqHost").value = mq.host;
     $("mqPort").value = mq.port;
     $("mqPrefix").value = mq.topic_prefix;
+    if ($("mqMode")) $("mqMode").value = mq.mode;
+    if ($("mqGroup")) $("mqGroup").value = mq.group_id;
+    if ($("mqEdge")) $("mqEdge").value = mq.edge_node_id;
+    if ($("mqDevice")) $("mqDevice").value = mq.device_id;
     $("archAll").checked = !!cfg.archive.all_values;
     $("archPeriod").value = cfg.archive.interval_s || 5;
     if (csvEnabled()) {
@@ -2381,6 +2389,54 @@ function wireForms() {
     apply();
   };
   if (mx) mx.onchange = () => { mqttCfg().topic_prefix = mx.value.trim() || "mbscada"; apply(); };
+  const mm = $("mqMode"), mg = $("mqGroup"), med = $("mqEdge"), mdv = $("mqDevice");
+  if (mm) mm.onchange = () => { mqttCfg().mode = mm.value; apply(); };
+  if (mg) mg.onchange = () => { mqttCfg().group_id = mg.value.trim() || "mbSCADA"; apply(); };
+  if (med) med.onchange = () => { mqttCfg().edge_node_id = med.value.trim() || "mbscada"; apply(); };
+  if (mdv) mdv.onchange = () => { mqttCfg().device_id = mdv.value.trim(); apply(); };
+  // SunSpec-пресет: опросы на первое соединение / демо-образ в симулятор.
+  const ssArgs = () => ({
+    base: Math.max(0, Math.min(65535, Number($("ssBase").value) || 40000)),
+    commonLen: Number($("ssCommonLen").value) || 65,
+    inverter: Number($("ssInverter").value) || 103,
+    mpptModules: Math.max(0, Math.min(16, Number($("ssMppt").value) || 0)),
+  });
+  const ssAdd = $("ssAddPolls"), ssSim = $("ssLoadSim");
+  if (ssAdd) ssAdd.onclick = async () => {
+    if (!cfg.connections.length) { footer(t("ss_no_conn"), true); return; }
+    try {
+      const firstId = cfg.polls.reduce((m, p) => Math.max(m, p.id || 0), 0) + 1;
+      const polls = await invoke("sunspec_polls", {
+        ...ssArgs(), connId: cfg.connections[0].id, firstId,
+      });
+      cfg.polls.push(...polls);
+      await apply();
+      footer(tfmt("ss_added", { n: String(polls.length) }));
+    } catch (e) { footer(String(e), true); }
+  };
+  if (ssSim) ssSim.onclick = async () => {
+    try {
+      const g = slaveCfg();
+      const image = await invoke("sunspec_sim_image", { ...ssArgs(), slave: Number(g.editUnit) || 1 });
+      // Пишем непрерывными кусками в holding редактируемого устройства.
+      let run = [];
+      const flush = async () => {
+        if (!run.length) return;
+        await invoke("slave_write", {
+          unit: Number(g.editUnit) || 1, area: "holding",
+          start: run[0][0], values: run.map((x) => x[1]),
+        });
+        run = [];
+      };
+      for (const pair of image) {
+        if (run.length && pair[0] !== run[run.length - 1][0] + 1) await flush();
+        run.push(pair);
+      }
+      await flush();
+      footer(t("ss_sim_loaded"));
+      if (typeof slaveRefreshNow === "function") slaveRefreshNow();
+    } catch (e) { footer(String(e), true); }
+  };
 
   const aa = $("archAll"), ap = $("archPeriod");
   if (aa) aa.onchange = () => { cfg.archive.all_values = aa.checked; apply(); };
