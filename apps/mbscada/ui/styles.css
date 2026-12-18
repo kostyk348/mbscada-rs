@@ -686,3 +686,7 @@ body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
   font-family: ui-monospace, monospace; font-size: 12.5px; letter-spacing: .4px;
   word-break: break-word; }
 .monlog .e.bad .monohex { color: var(--crit); }
+
+/* ── v1.21.0: RO-ячейки таблиц опросов слейва ────────────────────────────── */
+.slin { width: 90px; }
+.slro { color: var(--muted); }

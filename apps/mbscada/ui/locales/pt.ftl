@@ -511,3 +511,6 @@ sl-poll-save = Salvar
 sl-poll-rw = escrita permitida (RW)
 sl-polls-empty = sem faixas — toda a área 0..tamanho−1 é válida
 sl-range-def = Faixa
+
+sl_ro = RO
+sl_polls_center = as faixas são definidas em «Sondas escravo» à esquerda — adicione uma e sua tabela aparecerá aqui

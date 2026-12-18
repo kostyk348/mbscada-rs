@@ -511,3 +511,6 @@ sl-poll-save = Guardar
 sl-poll-rw = escritura permitida (RW)
 sl-polls-empty = sin rangos — toda el área 0..tamaño−1 es válida
 sl-range-def = Rango
+
+sl_ro = RO
+sl_polls_center = los rangos se definen en «Sondeos esclavos» a la izquierda — añade uno y su tabla aparecerá aquí

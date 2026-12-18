@@ -536,34 +536,10 @@
               <tbody id="slUnitRows"></tbody>
             </table>
           </div>
-          <!-- Диапазоны регистров («опросы слейв») теперь редактируются
-               списком в левой панели «Опросы слейва» — как у мастера. -->
+          <!-- Диапазоны регистров («опросы слейв») редактируются списком в
+               левой панели «Опросы слейва»; ниже — их живые таблицы. -->
           <div class="slave-bar">
-            <label title="Какое устройство правим/смотрим в таблице"><span data-i="sl_edit_unit">Устройство</span> <select id="slEditUnit"></select></label>
-            <label><span data-i="sl_area">Область</span>
-              <select id="slArea">
-                <option value="holding">03 Holding</option>
-                <option value="input">04 Input</option>
-                <option value="coils">01 Coils</option>
-                <option value="discrete">02 Discrete</option>
-              </select>
-            </label>
-            <label><span data-i="sl_addr">Адрес</span> <input id="slAddr" type="number" min="0" max="65535" value="0" /></label>
-            <label><span data-i="sl_qty">Кол-во</span> <input id="slQty" type="number" min="1" max="200" value="16" /></label>
-            <label><span data-i="sl_view">Вид</span>
-              <select id="slFmt">
-                <option value="u16">uint16</option>
-                <option value="i16">int16</option>
-                <option value="hex">hex16</option>
-                <option value="u16_swapped">u16 (swap)</option>
-                <option value="u32">uint32</option>
-                <option value="i32">int32</option>
-                <option value="f32_cdab">float CDAB</option>
-                <option value="f32_abcd">float ABCD</option>
-              </select>
-            </label>
-          </div>
-          <div class="slave-bar">
+            <label title="Какое устройство генерируем автогенерацией"><span data-i="sl_edit_unit">Устройство</span> <select id="slEditUnit"></select></label>
             <label><span data-i="sl_gen">Автогенерация</span>
               <select id="slGen">
                 <option value="none" data-i="sl_gen_none">выкл</option>
@@ -577,7 +553,7 @@
             <label><span data-i="sl_gen_period">Период, с</span> <input id="slGenPeriod" type="number" value="10" /></label>
             <span class="hint" data-i="sl_gen_note"></span>
           </div>
-          <div id="slTables"><!-- карточка-таблица на каждый slave-ID банка --></div>
+          <div id="slTables"><!-- карточка-таблица на каждый «опрос слейва» --></div>
           <div class="card">
             <h3 class="al-head"><span data-i="sl_mon_title">Монитор обмена (сырые кадры)</span>
               <span class="spacer"></span>
