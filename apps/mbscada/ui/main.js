@@ -1435,10 +1435,47 @@ function floatSave() {
   try { localStorage.setItem("mbscada.floats", JSON.stringify(FLOATS)); } catch { /* нет storage */ }
 }
 
+/** Карточка/панель плавающего окна (v1.23): таблицы мастера (GRID),
+    таблицы слейва (#slTables), панель результатов сканера. */
+function floatCardOf(pid) {
+  const m = GRID.cards.get(pid);
+  if (m && m.card) return m.card;
+  if (pid === "scanres") return $("scanResPanel");
+  return document.querySelector(`#slTables .card[data-poll="${pid}"]`);
+}
+
+/** Перетаскивание плавающего окна за шапку (v1.23): позиция сохраняется в
+    FLOATS и переживает перезапуск. Мастер, слейв и сканер — один код. */
+function bindFloatDrag(card, pid, handle) {
+  if (!handle || handle._floatDrag) return;
+  handle._floatDrag = true;
+  handle.addEventListener("pointerdown", (e) => {
+    if (card.dataset.floated !== "1") return;
+    if (e.target.closest("select, button, input, .bitstrip, table, summary")) return;
+    e.preventDefault();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* старые webview */ }
+    const sx = e.clientX, sy = e.clientY;
+    const x0 = card.offsetLeft, y0 = card.offsetTop;
+    const move = (ev) => {
+      const nx = x0 + (ev.clientX - sx), ny = y0 + (ev.clientY - sy);
+      const w = card.offsetWidth || 480, hh = card.offsetHeight || 300;
+      card.style.left = Math.min(Math.max(4, nx), Math.max(4, window.innerWidth - w - 8)) + "px";
+      card.style.top = Math.min(Math.max(4, ny), Math.max(4, window.innerHeight - hh - 8)) + "px";
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      FLOATS[pid] = { x: card.offsetLeft, y: card.offsetTop, mode: (FLOATS[pid] || {}).mode || "app" };
+      floatSave();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+  });
+}
+
 function floatApply(pid) {
-  const rec = GRID.cards.get(pid);
-  if (!rec || !rec.card) return;
-  const card = rec.card;
+  const card = floatCardOf(pid);
+  if (!card) return;
   const pos = FLOATS[pid] || { x: 100, y: 80, mode: "app" };
   const mode = pos.mode === "tab" ? "tab" : "app";
   card.classList.add("floated");
@@ -1465,6 +1502,10 @@ function floatApply(pid) {
   if (fb) fb.textContent = "\u2756";
   const fm = card.querySelector(".floatmodebtn");
   if (fm) { fm.hidden = false; fm.textContent = mode === "tab" ? "\u2912" : "\u29c9"; }
+  // Плавающее окно двигают за шапку; HTML5-drag порядка таблиц выключен.
+  const hd = card.querySelector(".card-head") || card.querySelector("h3");
+  if (hd && hd.tagName === "DIV") hd.draggable = false;
+  bindFloatDrag(card, pid, hd);
 }
 
 /** Вернуть карточку в поток таблиц (по порядку pollsOrder) при выходе из
@@ -1491,18 +1532,21 @@ function floatModeToggle(pid) {
   FLOATS[pid] = cur;
   floatSave();
   const layer = $("floatLayer");
-  const rec = GRID.cards.get(pid);
-  // Возврат во вкладку — карточка снова в потоке таблиц (по порядку).
-  if (cur.mode === "tab" && layer && rec && rec.card && rec.card.parentElement === layer) {
-    rehomeCard(rec.card, pid);
+  const card = floatCardOf(pid);
+  // Возврат во вкладку: мастер — в поток таблиц по порядку, слейв — в свой
+  // блок таблиц, сканер — в свою колонку.
+  if (cur.mode === "tab" && layer && card && card.parentElement === layer) {
+    const kind = card.dataset.floatKind;
+    if (kind === "slave") { const wrap = $("slTables"); if (wrap) wrap.appendChild(card); }
+    else if (kind === "scanres") { const w = document.querySelector(".scan-wide-col"); if (w) w.appendChild(card); }
+    else rehomeCard(card, pid);
   }
   floatApply(pid);
 }
 
 function floatToggle(pid) {
-  const rec = GRID.cards.get(pid);
-  if (!rec || !rec.card) return;
-  const card = rec.card;
+  const card = floatCardOf(pid);
+  if (!card) return;
   if (card.dataset.floated === "1") {
     card.classList.remove("floated");
     card.classList.remove("floated-tab");
@@ -1512,11 +1556,19 @@ function floatToggle(pid) {
     card.dataset.floated = "";
     delete FLOATS[pid];
     floatSave();
-    // вернуть в общий порядок по pollsOrder (проект или снапшот)
-    rehomeCard(card, pid);
+    // вернуть на место: мастер — в поток таблиц по порядку, слейв —
+    // перестроить карточку в своём блоке, сканер — в свою колонку.
+    const kind = card.dataset.floatKind || "master";
+    if (kind === "slave") { card.remove(); card._sig = null; slaveReadAndFill(); }
+    else if (kind === "scanres") { const w = document.querySelector(".scan-wide-col"); if (w) w.appendChild(card); }
+    else rehomeCard(card, pid);
+    const hd0 = card.querySelector(".card-head");
+    if (hd0) hd0.draggable = true;
     const fb = card.querySelector(".floatbtn");
     if (fb) fb.textContent = "\u2588";
   } else {
+    card.dataset.floatKind = pid === "scanres" ? "scanres"
+      : (card.closest("#slTables") ? "slave" : "master");
     FLOATS[pid] = { x: Math.round(window.innerWidth * 0.55), y: 90, mode: "app" };
     floatSave();
     floatApply(pid);
@@ -2348,6 +2400,7 @@ function wireForms() {
   if (spf) spf.onsubmit = (e) => {
     e.preventDefault();
     const g = slaveCfg();
+    g.pollsDeleted = false;
     const data = {
       name: $("slPollName").value.trim() || t("sl_range_def"),
       unit: Math.max(0, Math.min(247, Number($("slPollUnit").value) || 1)),
@@ -3016,6 +3069,12 @@ function slavePollsCfg() {
       }));
     }
   }
+  // Дефолтный опрос (v1.23): таблица слейва видна сразу, как у мастера с
+  // демо-опросом «Реактор». Явное «удалить все» уважается флажком pollsDeleted.
+  if (!g.polls.length && !g.pollsDeleted) {
+    g.polls = [{ id: "slp1", name: t("sl_range_def"), unit: Number(g.unit) || 1,
+      area: "holding", start: 0, qty: 16, writable: true, fmt: "u16" }];
+  }
   for (const p of g.polls) {
     p.id = String(p.id || ("slp" + Math.random().toString(36).slice(2, 8)));
     if (!p.name) p.name = t("sl_range_def");
@@ -3132,6 +3191,7 @@ function renderSlavePolls() {
       ev.stopPropagation();
       const g = slaveCfg();
       g.polls = polls.filter((x) => x !== p);
+      if (!g.polls.length) g.pollsDeleted = true;
       if (slPollEditing === p) endSlPollEdit();
       slavePollsCfg();
       renderSlavePolls();
@@ -3330,7 +3390,7 @@ async function slaveTick() {
     }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
     if (SLV.running) { SLV.err = ""; slaveGen(); }
-    if (vis) { renderSlaveStatus(); await slaveReadAndFill(); }
+    if (vis || document.querySelector('#floatLayer .card[data-poll^="slp"][data-floated="1"]')) { renderSlaveStatus(); await slaveReadAndFill(); }
   } catch { /* приложение закрывается */ }
 }
 
@@ -3571,6 +3631,21 @@ function slavePollCard(p) {
     slaveReadAndFill();
   };
   head.appendChild(ds);
+  // Открепить таблицу слейва в плавающее окно — как у мастера (v1.23).
+  const fb = document.createElement("button");
+  fb.className = "fmtsel floatbtn";
+  fb.title = t("float_hint");
+  fb.textContent = "\u25a6";
+  fb.onclick = (e) => { e.stopPropagation(); floatToggle(p.id); };
+  head.appendChild(fb);
+  // Режим плавающей таблицы: «поверх всего приложения» ↔ «в пределах вкладки».
+  const fm = document.createElement("button");
+  fm.className = "fmtsel floatmodebtn";
+  fm.title = t("float_mode_hint");
+  fm.textContent = "\u29c9";
+  fm.hidden = true;
+  fm.onclick = (e) => { e.stopPropagation(); floatModeToggle(p.id); };
+  head.appendChild(fm);
   card.appendChild(head);
   const table = document.createElement("table");
   table.className = "regtable";
@@ -3590,7 +3665,7 @@ function slaveBuildGrid(card, p) {
   const nRows = Math.max(1, Math.ceil(p.qty / step));
   const body = card.querySelector("tbody");
   body.innerHTML = "";
-  const rec = { rows: new Map(), cells: new Map(), bits: new Map() };
+  const rec = { rows: new Map(), cells: new Map(), bits: new Map(), prev: new Map() };
   for (let i = 0; i < nRows; i++) {
     const addr = p.start + i * step;
     const key = p.id + ":" + addr;
@@ -3624,7 +3699,7 @@ function slaveBuildGrid(card, p) {
     valTd.title = t("disp_hint");
     valTd.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); cycleSlaveRowDisp(p.id, addr); };
     rec.rows.set(key, tr);
-    rec.cells.set(key, { val: tr.children[2].firstChild, q: tr.children[5] });
+    rec.cells.set(key, { val: tr.children[2].firstChild, q: tr.children[5], spark: tr.children[3] });
     body.appendChild(tr);
   }
   card._rec = rec;
@@ -3650,6 +3725,24 @@ function slaveFillGrid(card, p, regs) {
     const q = regs ? "good" : "off";
     cell.q.className = q;
     cell.q.textContent = q;
+    // Тренд (спарклайн) и мигание строки при изменении — как у мастера (v1.23).
+    const vNum = regs ? parseFloat(dec) : NaN;
+    const changed = Number.isFinite(vNum) && rec.prev.has(key) && rec.prev.get(key) !== vNum;
+    if (Number.isFinite(vNum)) rec.prev.set(key, vNum);
+    if (cell.spark) {
+      if (regs && Number.isFinite(vNum)) {
+        sparkPushVal(key, vNum, changed ? Date.now() : null);
+        cell.spark.innerHTML = sparkLineSvg(SPARK_HIST[key]);
+      } else cell.spark.innerHTML = "";
+    }
+    if (changed) {
+      const tr0 = rec.rows.get(key);
+      if (tr0) {
+        tr0.classList.add("blink");
+        clearTimeout(tr0._bt);
+        tr0._bt = setTimeout(() => tr0.classList.remove("blink"), 1100);
+      }
+    }
     // Текущее значение для модала записи — в удобном виде (как у мастера).
     const tr = rec.rows.get(key);
     if (tr) {
@@ -4737,6 +4830,7 @@ function scanRow(base, h, func, start, qty, baud) {
   const row = document.createElement("div");
   row.className = "scan-row";
   row.innerHTML = `<span class="scan-id">Slave ${h.unit}</span>` +
+    `<span class="scan-tag">FC0${func}</span>` +
     (h.exc ? `<span class="scan-tag">exception</span>` : "") +
     ($("scanMode").value === "rtu" ? `<span class="scan-tag">${baud} бод</span>` : "") +
     `<span class="grow"></span>` +
@@ -4762,12 +4856,14 @@ async function scanRun() {
   if (!bauds.length) { $("scanStatus").textContent = t("scan_no_baud"); return; }
   const from = Math.max(1, Math.min(247, Number($("scanFrom").value) || 1));
   const to = Math.max(from, Math.min(247, Number($("scanTo").value) || from));
-  const func = Number($("scanFunc").value) || 3;
+  const funcSel = String($("scanFunc").value || "3");
+  // «Все функции»: FC1-4 подряд на каждый узел — как MODBUS Scanner (v1.23).
+  const funcs = funcSel === "all" ? [1, 2, 3, 4] : [Number(funcSel) || 3];
   const start = Math.max(0, Math.min(65535, Number($("scanStart").value) || 0));
   const qty = Math.max(1, Number($("scanQty").value) || 1);
   const timeoutMs = Math.max(20, Math.min(5000, Number($("scanTimeout").value) || 150));
   const retries = Math.max(0, Math.min(3, Number($("scanRetries").value) || 0));
-  const total = (to - from + 1) * bauds.length;
+  const total = (to - from + 1) * bauds.length * funcs.length;
   let done = 0;
   let found = 0;
   const st = $("scanStatus");
@@ -4790,20 +4886,23 @@ async function scanRun() {
       for (let a = from; a <= to && !SCAN.stop; a += 8) {
         const b = Math.min(a + 7, to);
         st.textContent = `${t("scan_running")} ${mode === "rtu" ? baud + " бод · " : ""}${a}…${b}`;
-        let hits = [];
-        try {
-          hits = (await invoke("scan_units", { conn, from: a, to: b, func, start, qty, timeoutMs, retries })) || [];
-        } catch (e) {
-          st.textContent = t("scan_err_prefix") + String(e);
+        for (const fn of funcs) {
+          if (SCAN.stop) break;
+          let hits = [];
+          try {
+            hits = (await invoke("scan_units", { conn, from: a, to: b, func: fn, start, qty, timeoutMs, retries })) || [];
+          } catch (e) {
+            st.textContent = t("scan_err_prefix") + String(e);
+          }
+          for (const h of hits) {
+            found++;
+            list.appendChild(scanRow(base, h, fn, start, qty, baud));
+          }
+          done += b - a + 1;
+          const pct = Math.round((done / total) * 100);
+          $("scanProgBar").style.width = pct + "%";
+          $("scanProgPct").textContent = pct + "%";
         }
-        for (const h of hits) {
-          found++;
-          list.appendChild(scanRow(base, h, func, start, qty, baud));
-        }
-        done += b - a + 1;
-        const pct = Math.round((done / total) * 100);
-        $("scanProgBar").style.width = pct + "%";
-        $("scanProgPct").textContent = pct + "%";
       }
     }
   } finally {
@@ -4859,6 +4958,8 @@ function bindScanner() {
   if (b) b.onchange = scanApplyBase;
   const pr = $("scanPortRefresh");
   if (pr) pr.onclick = scanFillPorts;
+  const sfb = $("scanFloatBtn");
+  if (sfb) sfb.onclick = () => floatToggle("scanres");
   const cb = $("scanRefreshOnOpen");
 }
 
