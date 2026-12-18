@@ -679,3 +679,10 @@ body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
   background: linear-gradient(135deg, transparent 50%, var(--line-strong) 50%); }
 .monpin.on { border-color: var(--accent); color: var(--accent); }
 .monohex { font-family: ui-monospace, monospace; letter-spacing: .4px; }
+
+/* ── Раунд 2 (v1.20.0): монитор читается человеком ───────────────────────── */
+.monlog .e .mdesc { color: var(--muted); }
+.monlog .e .monohex { display: block; margin-top: 2px; color: var(--accent);
+  font-family: ui-monospace, monospace; font-size: 12.5px; letter-spacing: .4px;
+  word-break: break-word; }
+.monlog .e.bad .monohex { color: var(--crit); }
