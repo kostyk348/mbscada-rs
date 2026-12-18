@@ -2335,6 +2335,7 @@ function wireForms() {
       area: $("slPollArea").value,
       start: Math.max(0, Math.min(65535, Number($("slPollStart").value) || 0)),
       qty: Math.max(1, Math.min(65536, Number($("slPollQty").value) || 16)),
+      fmt: $("slPollFmt").value || "u16",
       writable: $("slPollRW").checked,
     };
     if (slPollEditing) Object.assign(slPollEditing, data);
@@ -2369,6 +2370,8 @@ function wireForms() {
   bindMonitor();
   bindScanner();
   bindKeyboard();
+  const sfmt = $("slPollFmt");
+  if (sfmt && !sfmt.options.length) sfmt.innerHTML = FMT_OPTS;
   renderSlaveUnits();
   renderSlaveConns();
   renderSlavePolls();
@@ -2932,6 +2935,8 @@ const SL_AREAS = [
   { v: "coils", label: "01 Coils (RW/RO)" },
   { v: "discrete", label: "02 Discrete (RO)" },
 ];
+// Короткие метки для таблиц и списков опросов слейва — как FUNC мастера.
+const SL_FUNC = { holding: "03 Holding", input: "04 Input", coils: "01 Coils", discrete: "02 Discrete" };
 
 /* ---- П. 8 (раунд 2): слейв управляется КАК МАСТЕР ------------------------
    Список именованных СОЕДИНЕНИЙ слейва (транспорт + порт/линия) и список
@@ -3000,6 +3005,7 @@ function slavePollsCfg() {
     p.start = Math.max(0, Math.min(65535, Number(p.start) || 0));
     p.qty = Math.max(1, Math.min(65536, Number(p.qty) || 16));
     p.writable = !!p.writable;
+    if (!p.fmt || !FMTL[p.fmt]) p.fmt = "u16";
   }
   return g.polls;
 }
@@ -3074,13 +3080,21 @@ function renderSlavePolls() {
   const box = $("slPollList");
   if (!box) return;
   const polls = slavePollsCfg();
+  // Как список опросов мастера (renderPollList): имя + подстрока
+  // «функция @адрес×кол-во · ID · формат · RW», ▲▼ меняют порядок
+  // (= порядок таблиц в центре), правка и удаление.
+  if (!sigChanged("slpolls", [window.LANG,
+    polls.map((p) => [p.id, p.name, p.unit, p.area, p.start, p.qty, p.fmt, p.writable]),
+    slPollEditing ? slPollEditing.id : null])) return;
   box.innerHTML = "";
   for (const p of polls) {
+    const i = polls.indexOf(p);
     const el = document.createElement("div");
-    el.className = "item";
-    const area = SL_AREAS.find((a) => a.v === p.area);
+    el.className = "item" + (slPollEditing === p ? " editing" : "");
     const rw = p.area === "input" || p.area === "discrete" ? "RO" : (p.writable ? "RW" : "RO");
-    el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">ID ${p.unit} · ${esc(area ? area.label : p.area)} · ${p.start}×${p.qty} · ${rw}</span></span>`;
+    el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">${esc(SL_FUNC[p.area] || p.area)} @${p.start}×${p.qty} · ID ${p.unit} · ${FMTL[p.fmt] || p.fmt} · ${rw}</span></span>`;
+    if (i > 0) el.appendChild(miniBtn("▲", () => moveSlavePoll(i, -1), t("poll_up")));
+    if (i < polls.length - 1) el.appendChild(miniBtn("▼", () => moveSlavePoll(i, 1), t("poll_down")));
     el.appendChild(miniBtn(ICO.edit, (ev) => {
       ev.stopPropagation();
       slPollEditing = p;
@@ -3089,6 +3103,7 @@ function renderSlavePolls() {
       $("slPollArea").value = p.area;
       $("slPollStart").value = p.start;
       $("slPollQty").value = p.qty;
+      $("slPollFmt").value = p.fmt || "u16";
       $("slPollRW").checked = p.writable;
       $("detSlPoll").open = true;
       const cb = $("slPollCancel");
@@ -3098,8 +3113,10 @@ function renderSlavePolls() {
       ev.stopPropagation();
       const g = slaveCfg();
       g.polls = polls.filter((x) => x !== p);
+      if (slPollEditing === p) endSlPollEdit();
       slavePollsCfg();
       renderSlavePolls();
+      slaveReadAndFill();
       if (SLV.running) footer(t("sl_need_restart"));
     }));
     box.appendChild(el);
@@ -3107,6 +3124,24 @@ function renderSlavePolls() {
   if (!polls.length) {
     box.innerHTML = `<div class="empty">${esc(t("sl_polls_empty"))}</div>`;
   }
+}
+
+/** Порядок опросов слейва = порядок таблиц в центре (как movePoll). */
+function moveSlavePoll(i, dir) {
+  const polls = slavePollsCfg();
+  const j = i + dir;
+  if (j < 0 || j >= polls.length) return;
+  [polls[i], polls[j]] = [polls[j], polls[i]];
+  renderSlavePolls();
+  const wrap = $("slTables");
+  if (wrap) for (const c of [...wrap.children]) c._sig = null;
+  slaveReadAndFill();
+}
+
+function endSlPollEdit() {
+  slPollEditing = null;
+  const cb = $("slPollCancel");
+  if (cb) cb.hidden = true;
 }
 
 function endSlConnEdit() {
@@ -3397,16 +3432,43 @@ function slaveGen() {
   invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, values: vals }).catch(() => {});
 }
 
-/** Таблицы ОПРОСОВ слейва (п. 8, раунд 3): как у мастера — карточка на каждый
-    «опрос слейва» (диапазон): адреса, значения, запись в RW-ячейки, живой
-    рефреш, пока slave слушает линию. */
+/** Таблицы опросов слейва — ДУБЛЬ вкладки мастера (buildGrid): карточка на
+    каждый «опрос слейва», шапка с селектами формата и вида отображения,
+    таблица 7 колонок (Адрес/Имя/Значение/Тренд/Ед./Качество/Авария),
+    RW-строки пишутся прямо из таблицы (slave_write), ПКМ по значению —
+    цикл dec→hex→bin, двойной клик по имени — переименование, чипсы
+    именованных битов — как у мастера (cfg.bitNames["slp…:адрес"]). */
+function slaveValueText(p, slice, mode) {
+  if (!slice || !slice.length) return "—";
+  if (mode === "hex") return regBitsText(slice, "hex");
+  if (mode === "bin") return regBitsText(slice, "bin");
+  const v = regDecode(slice, p.fmt || "u16")[0];
+  return Number.isFinite(v) ? String(Math.round(v * 10000) / 10000) : "—";
+}
+
+function slaveDispModeOf(pid, addr) {
+  const key = pid + ":" + addr;
+  return (cfg.slaveRowDisp && cfg.slaveRowDisp[key]) ||
+    (cfg.slave && cfg.slave.dispMode && cfg.slave.dispMode[pid]) || "dec";
+}
+
+function cycleSlaveRowDisp(pid, addr) {
+  if (!cfg.slaveRowDisp) cfg.slaveRowDisp = {};
+  const key = pid + ":" + addr;
+  const cur = slaveDispModeOf(pid, addr);
+  const next = cur === "dec" ? "hex" : cur === "hex" ? "bin" : "dec";
+  if (next === "dec") delete cfg.slaveRowDisp[key];
+  else cfg.slaveRowDisp[key] = next;
+  slaveReadAndFill();
+}
+
 async function slaveReadAndFill() {
   const g = slaveCfg();
   const wrap = $("slTables");
   if (!wrap) return;
   const polls = slavePollsCfg();
   // Пока slave не запущен — показываем все опросы конфига (превью, значения
-  // «—»); запущен — только те, чьи юниты реально в банке.
+  // «—», качество off); запущен — только те, чьи юниты реально в банке.
   const bankUnits = (SLV.running && SLV.units && SLV.units.length)
     ? SLV.units.map(Number)
     : null;
@@ -3429,7 +3491,10 @@ async function slaveReadAndFill() {
   const empty = wrap.querySelector(".empty");
   if (empty) empty.remove();
   await Promise.all(want.map(async (p) => {
-    const sig = [p.id, p.unit, p.area, p.start, p.qty, p.writable, window.LANG].join("|");
+    const sig = [p.id, p.unit, p.area, p.start, p.qty, p.fmt, p.writable,
+      p.labels ? Object.keys(p.labels).length : 0,
+      (cfg.bitNames && Object.keys(cfg.bitNames).filter((k) => k.startsWith(p.id + ":")).length) || 0,
+      window.LANG].join("|");
     let card = wrap.querySelector(`.card[data-poll="${p.id}"]`);
     if (!card) {
       card = slavePollCard(p);
@@ -3437,7 +3502,7 @@ async function slaveReadAndFill() {
     }
     if (card._sig !== sig) {
       card._sig = sig;
-      buildSlaveGrid(card.querySelector("tbody"), g, p);
+      slaveBuildGrid(card, p);
     }
     let regs = null;
     if (SLV.running) {
@@ -3445,7 +3510,7 @@ async function slaveReadAndFill() {
         regs = await invoke("slave_read", { unit: p.unit, area: p.area, start: p.start, qty: Math.max(1, Math.min(2000, p.qty)) });
       } catch { /* slave остановили посреди тика */ }
     }
-    fillSlaveGrid(card.querySelector("tbody"), g, p, regs);
+    slaveFillGrid(card, p, regs);
   }));
 }
 
@@ -3453,120 +3518,167 @@ function slavePollCard(p) {
   const card = document.createElement("div");
   card.className = "card";
   card.dataset.poll = String(p.id);
-  const head = document.createElement("h3");
-  head.className = "al-head";
-  const area = SL_AREAS.find((a) => a.v === p.area);
+  const head = document.createElement("div");
+  head.className = "card-head";
   const rw = p.area === "input" || p.area === "discrete" ? "RO" : (p.writable ? "RW" : "RO");
-  head.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">ID ${p.unit} · ${esc(area ? area.label : p.area)} · ${p.start}×${p.qty} · ${rw}</span></span>`;
-  head.appendChild(miniBtn(ICO.edit, () => {
-    slPollEditing = p;
-    $("slPollName").value = p.name;
-    $("slPollUnit").value = p.unit;
-    $("slPollArea").value = p.area;
-    $("slPollStart").value = p.start;
-    $("slPollQty").value = p.qty;
-    $("slPollRW").checked = p.writable;
-    $("detSlPoll").open = true;
-    const cb = $("slPollCancel");
-    if (cb) cb.hidden = false;
-  }));
-  head.appendChild(miniBtn(ICO.x, () => {
-    const g = slaveCfg();
-    g.polls = slavePollsCfg().filter((x) => x !== p);
-    slavePollsCfg();
+  head.innerHTML = `<h2>${esc(p.name)}</h2>
+    <span class="meta">${esc(SL_FUNC[p.area] || p.area)} · @${p.start}×${p.qty} · ID ${p.unit} · ${FMTL[p.fmt] || p.fmt} · ${rw}</span>
+    <span class="stat"></span>`;
+  // Формат значений опроса — тот же селект, что у мастера (uint16/int16/…/f64).
+  const fs = document.createElement("select");
+  fs.className = "fmtsel";
+  fs.title = t("fmt_hint");
+  fs.innerHTML = FMT_OPTS;
+  fs.value = p.fmt || "u16";
+  fs.onchange = () => {
+    p.fmt = fs.value;
     renderSlavePolls();
-    if (SLV.running) footer(t("sl_need_restart"));
-  }));
+    const wrap = $("slTables");
+    if (wrap) for (const c of [...wrap.children]) c._sig = null;
+    slaveReadAndFill();
+  };
+  head.appendChild(fs);
+  // Вид отображения dec/hex/bin — на опрос, как у мастера; ПКМ по ячейке
+  // значения переключает вид отдельной строки.
+  const ds = document.createElement("select");
+  ds.className = "fmtsel";
+  ds.title = t("disp_mode_title");
+  ds.innerHTML = `<option value="dec">${t("disp_dec")}</option><option value="hex">${t("disp_hex")}</option><option value="bin">${t("disp_bin")}</option>`;
+  ds.value = (cfg.slave && cfg.slave.dispMode && cfg.slave.dispMode[p.id]) || "dec";
+  ds.onchange = () => {
+    slaveCfg();
+    if (!cfg.slave.dispMode) cfg.slave.dispMode = {};
+    if (ds.value === "dec") delete cfg.slave.dispMode[p.id]; else cfg.slave.dispMode[p.id] = ds.value;
+    slaveReadAndFill();
+  };
+  head.appendChild(ds);
+  card.appendChild(head);
   const table = document.createElement("table");
   table.className = "regtable";
-  table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_value")}</th><th>${t("sl_th_raw")}</th></tr></thead>`;
+  table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_name")}</th><th>${t("th_value")}</th><th>${t("th_trend")}</th><th>${t("th_unit")}</th><th>${t("th_quality")}</th><th>${t("th_alarm")}</th></tr></thead>`;
   const body = document.createElement("tbody");
   table.appendChild(body);
-  card.appendChild(head);
   card.appendChild(table);
   return card;
 }
 
-function slaveStep(g, isBits) { return isBits ? 1 : fmtRegs(g.fmt); }
-
-/** Карточка диапазона: RW (03 Holding / 01 Coils с флажком) — поля ввода,
-    RO (04 Input / 02 Discrete или снятый флажок) — только значения. */
-function buildSlaveGrid(body, g, p) {
+/** Строки карточки: как buildGrid мастера. RW (03 Holding / 01 Coils с
+    флажком) — клик по строке открывает модал записи; RO — только значения. */
+function slaveBuildGrid(card, p) {
   const isBits = p.area === "coils" || p.area === "discrete";
-  const step = slaveStep(g, isBits);
+  const step = isBits ? 1 : fmtRegs(p.fmt);
   const writable = (p.area === "holding" || p.area === "coils") && !!p.writable;
   const nRows = Math.max(1, Math.ceil(p.qty / step));
+  const body = card.querySelector("tbody");
   body.innerHTML = "";
+  const rec = { rows: new Map(), cells: new Map(), bits: new Map() };
   for (let i = 0; i < nRows; i++) {
     const addr = p.start + i * step;
+    const key = p.id + ":" + addr;
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="mono">${addr}</td><td></td><td class="mono sub"></td>`;
-    const valTd = tr.children[1], rawTd = tr.children[2];
-    if (writable) {
-      if (isBits) {
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.onchange = async () => {
-          try { await invoke("slave_write", { unit: p.unit, area: p.area, start: addr, values: [cb.checked ? 1 : 0] }); }
-          catch (e) { footer(String(e), true); }
-        };
-        valTd.appendChild(cb);
-        tr._input = cb;
-      } else {
-        const inp = document.createElement("input");
-        inp.className = "slin";
-        inp.title = t("row_write_hint");
-        inp.onchange = async () => {
-          try {
-            const regs = regEncode(inp.value, "u16");
-            await invoke("slave_write", { unit: p.unit, area: p.area, start: addr, values: regs });
-            slaveReadAndFill();
-          } catch (e) { footer(String(e), true); }
-        };
-        valTd.appendChild(inp);
-        tr._input = inp;
-      }
-    } else {
-      const span = document.createElement("span");
-      span.className = "slro";
-      valTd.appendChild(span);
-      tr._input = span;
+    tr.className = "row";
+    tr.dataset.key = key;
+    tr.innerHTML = `<td class="mono">${addr}</td><td>${esc(regLabel(p, addr))}</td>
+      <td class="mono"><b>—</b></td><td></td><td></td>
+      <td class="off">off</td><td></td>`;
+    const nameTd = tr.children[1], valTd = tr.children[2];
+    // Чипсы именованных битов WORD-строки — как у мастера.
+    const labels = isBits || step !== 1 ? null : bitLabelsOf(cfg, p.id, addr);
+    if (labels) {
+      const strip = document.createElement("div");
+      strip.className = "bitstrip";
+      const ns = Object.keys(labels).map(Number).sort((a, b) => a - b);
+      strip.innerHTML = ns.map((n) => `<span class="bit" data-b="${n}">${esc(labels[n])}</span>`).join("");
+      strip.onclick = (ev) => ev.stopPropagation();
+      strip.oncontextmenu = (ev) => ev.stopPropagation();
+      nameTd.appendChild(strip);
+      rec.bits.set(key, strip);
     }
-    tr._rawTd = rawTd;
+    if (writable) {
+      tr.title = t("row_write_hint");
+      tr.onclick = () => slaveWriteRow(p, addr, isBits, tr._cur || "0");
+    } else {
+      tr.title = t("wr_input_ro");
+    }
+    nameTd.title = t("row_edit_hint");
+    nameTd.ondblclick = (ev) => { ev.stopPropagation(); slaveRowRename(p, addr); };
+    valTd.title = t("disp_hint");
+    valTd.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); cycleSlaveRowDisp(p.id, addr); };
+    rec.rows.set(key, tr);
+    rec.cells.set(key, { val: tr.children[2].firstChild, q: tr.children[5] });
     body.appendChild(tr);
+  }
+  card._rec = rec;
+}
+
+function slaveFillGrid(card, p, regs) {
+  const isBits = p.area === "coils" || p.area === "discrete";
+  const step = isBits ? 1 : fmtRegs(p.fmt);
+  const nRows = Math.max(1, Math.ceil(p.qty / step));
+  const rec = card._rec;
+  const stat = card.querySelector(".stat");
+  if (stat) stat.textContent = SLV.running ? "▶" : "■";
+  if (!rec) return;
+  for (let i = 0; i < nRows; i++) {
+    const addr = p.start + i * step;
+    const key = p.id + ":" + addr;
+    const cell = rec.cells.get(key);
+    if (!cell) return;
+    const slice = regs ? regs.slice(i * step, (i + 1) * step) : [];
+    const mode = slaveDispModeOf(p.id, addr);
+    const dec = regs ? slaveValueText(p, slice, "dec") : "—";
+    cell.val.textContent = regs ? slaveValueText(p, slice, mode) : "—";
+    const q = regs ? "good" : "off";
+    cell.q.className = q;
+    cell.q.textContent = q;
+    // Текущее значение для модала записи — в удобном виде (как у мастера).
+    const tr = rec.rows.get(key);
+    if (tr) {
+      tr._cur = regs
+        ? ((p.fmt === "hex" || p.fmt === "hex32") ? regBitsText(slice, "hex")
+          : p.fmt === "bin" || p.fmt === "bin16" ? regBitsText(slice, "bin")
+          : dec)
+        : (isBits ? "0" : "0");
+    }
+    const strip = rec.bits.get(key);
+    if (strip) {
+      const raw = Number(slice[0]) || 0;
+      for (const chip of strip.children) {
+        chip.classList.toggle("on", !!((raw >> Number(chip.dataset.b)) & 1));
+      }
+    }
   }
 }
 
-function fillSlaveGrid(body, g, p, regs) {
-  const isBits = p.area === "coils" || p.area === "discrete";
-  const step = slaveStep(g, isBits);
-  const nRows = Math.max(1, Math.ceil(p.qty / step));
-  for (let i = 0; i < nRows; i++) {
-    const tr = body.children[i];
-    if (!tr) { return; }
-    const slice = regs ? regs.slice(i * step, (i + 1) * step) : [];
-    const isInput = tr._input.tagName === "INPUT";
-    if (isBits) {
-      if (isInput) {
-        if (tr._input !== document.activeElement) tr._input.checked = regs ? (Number(slice[0]) || 0) !== 0 : false;
-      } else {
-        tr._input.textContent = regs ? ((Number(slice[0]) || 0) ? "1" : "0") : "—";
-      }
-      tr._rawTd.textContent = "";
-    } else if (regs) {
-      const v = regDecode(slice, "u16")[0];
-      const txt = Number.isFinite(v) ? String(Math.round(v * 10000) / 10000) : "—";
-      if (isInput) {
-        if (tr._input !== document.activeElement) tr._input.value = txt;
-      } else {
-        tr._input.textContent = txt;
-      }
-      tr._rawTd.textContent = regBitsText(slice, "hex");
-    } else {
-      if (isInput) tr._input.value = ""; else tr._input.textContent = "—";
-      tr._rawTd.textContent = "";
-    }
-  }
+/** Запись из таблицы слейва — тот же модал, что writeRow мастера; значения
+    кодируются форматом опроса (u32/f32 пишут 2 регистра). */
+async function slaveWriteRow(p, addr, isBits, cur) {
+  if (!hasTauri) return;
+  if (!(p.area === "holding" || p.area === "coils") || !p.writable) return;
+  openValueModal(
+    tfmt("write_title", { func: SL_FUNC[p.area] || p.area, addr, name: regLabel(p, addr), cur })
+      + " [" + (FMTL[p.fmt] || p.fmt) + "]",
+    cur,
+    async (val) => {
+      try {
+        const values = isBits ? [Number(val) ? 1 : 0] : regEncode(val, p.fmt);
+        await invoke("slave_write", { unit: p.unit, area: p.area, start: addr, values });
+        slaveReadAndFill();
+      } catch (e) { footer(String(e), true); }
+    });
+}
+
+/** Переименование строки (двойной клик по имени) — подпись в labels опроса. */
+function slaveRowRename(p, addr) {
+  openValueModal(`${p.name} @${addr} — ${t("row_edit_hint")}`, regLabel(p, addr), (val) => {
+    const name = String(val || "").trim();
+    if (!p.labels) p.labels = {};
+    if (name && name !== `${p.name}[${addr}]`) p.labels[String(addr)] = name;
+    else delete p.labels[String(addr)];
+    if (p.labels && !Object.keys(p.labels).length) delete p.labels;
+    renderSlavePolls();
+    slaveReadAndFill();
+  });
 }
 
 /* --------------------------------------------------------------- helpers -- */
