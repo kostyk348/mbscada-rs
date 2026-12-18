@@ -511,3 +511,6 @@ sl-poll-save = Save
 sl-poll-rw = writes allowed (RW)
 sl-polls-empty = no ranges — the whole area 0..size−1 is valid
 sl-range-def = Range
+
+sl_ro = RO
+sl_polls_center = ranges are defined in «Slave polls» on the left — add one and its table appears here

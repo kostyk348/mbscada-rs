@@ -1884,16 +1884,12 @@ function endPollEdit() {
 function regLabel(p, addr) {
   return (p.labels && p.labels[String(addr)]) || `${p.name}[${addr}]`;
 }
-/** Варианты привязки. whole=true — по ОДНОЙ строке на опрос (имя диапазона,
-    бит выбирается в свойствах — п. 2 отзыва v0.2); иначе — по каждому
-    регистру, как раньше. */
-function regOptionsHTML(whole) {
+/** Варианты привязки: регистры каждого опроса, с ИМЕНЕМ ДИАПАЗОНА в строке
+    (п. 2 отзыва v0.2, раунд 3: «в выпадающем списке будет имя диапазона»).
+    Битовых строк в списке нет — бит выбирается в свойствах элемента. */
+function regOptionsHTML() {
   const opts = [];
   for (const p of cfg.polls) {
-    if (whole) {
-      opts.push(`<option value="${p.id}:${p.start || 0}">${esc(p.name)} — @${p.start || 0}×${p.qty} (${esc(FUNC[p.func] || p.func)})</option>`);
-      continue;
-    }
     const step = stepOf(p.fmt);
     const n = Math.max(1, Math.floor((p.qty || 1) / step));
     for (let i = 0; i < n; i++) {
@@ -1903,12 +1899,6 @@ function regOptionsHTML(whole) {
   }
   return opts.join("");
 }
-/** Для битовых виджетов (лампа/состояние/кнопка) список — по именам
-    диапазонов (п. 2); для остальных — по регистрам. */
-function widgetRegOptionsHTML() {
-  const t0 = $("wType") ? $("wType").value : "";
-  return regOptionsHTML(t0 === "lamp" || t0 === "state" || t0 === "button");
-}
 function fillRegSelects() {
   const sig = cfg.polls.map((p) => `${p.id}:${p.start}:${p.qty}`).join("|") +
     "#" + (cfg.computed || []).map((c) => c.name).join(",");
@@ -1917,13 +1907,11 @@ function fillRegSelects() {
     el.dataset.sig = sig;
     el.innerHTML = regOptionsHTML();
   }
-  // Пикер виджетов дополнительно знает вычисляемые тэги (только чтение);
-  // состав строк зависит от типа виджета (п. 2).
+  // Пикер виджетов дополнительно знает вычисляемые тэги (только чтение).
   const wsel = $("wReg");
-  const wsig = sig + "#" + ($("wType") ? $("wType").value : "");
-  if (wsel && wsel.dataset.sig !== wsig) {
-    wsel.dataset.sig = wsig;
-    let html = widgetRegOptionsHTML();
+  if (wsel && wsel.dataset.sig !== sig) {
+    wsel.dataset.sig = sig;
+    let html = regOptionsHTML();
     if ((cfg.computed || []).length) {
       html += `<optgroup label="${esc(t("watch_group_calc"))}">` +
         cfg.computed.map((c) => `<option value="calc:${esc(c.name)}">∑ ${esc(c.name)}</option>`).join("") +
@@ -2357,6 +2345,7 @@ function wireForms() {
     $("detSlPoll").open = false;
     const cb = $("slPollCancel");
     if (cb) cb.hidden = true;
+    slaveReadAndFill();
     if (SLV.running) footer(t("sl_need_restart"));
   };
   const spc = $("slPollCancel");
@@ -2462,14 +2451,6 @@ function wireForms() {
   });
   const addBtn = $("wAdd");
   if (addBtn) addBtn.onclick = addWidget;
-  // Смена типа виджета меняет состав списка привязок (п. 2: битовые —
-  // по именам диапазонов).
-  const wt = $("wType");
-  if (wt) wt.onchange = () => {
-    const s = $("wReg");
-    if (s) s.dataset.sig = "";
-    fillRegSelects();
-  };
 
   $("cKind").onchange = kindFields;
 
@@ -3416,46 +3397,86 @@ function slaveGen() {
   invoke("slave_write", { unit: Number(g.editUnit) || SLV.editUnit, area: g.area, start, values: vals }).catch(() => {});
 }
 
-/** Таблица на каждый slave-ID банка (как «Таблицы»: одна карточка — одно устройство). */
+/** Таблицы ОПРОСОВ слейва (п. 8, раунд 3): как у мастера — карточка на каждый
+    «опрос слейва» (диапазон): адреса, значения, запись в RW-ячейки, живой
+    рефреш, пока slave слушает линию. */
 async function slaveReadAndFill() {
   const g = slaveCfg();
   const wrap = $("slTables");
   if (!wrap) return;
-  const qty = Math.max(1, Math.min(200, Number(g.qty) || 16));
-  const start = Math.max(0, Math.min(65535, Number(g.addr) || 0));
-  const isBits = g.area === "coils" || g.area === "discrete";
-  const units = (SLV.running && SLV.units && SLV.units.length)
-    ? SLV.units
-    : [Number(g.editUnit) || SLV.editUnit || 1];
+  const polls = slavePollsCfg();
+  // Пока slave не запущен — показываем все опросы конфига (превью, значения
+  // «—»); запущен — только те, чьи юниты реально в банке.
+  const bankUnits = (SLV.running && SLV.units && SLV.units.length)
+    ? SLV.units.map(Number)
+    : null;
+  const want = bankUnits
+    ? polls.filter((p) => bankUnits.includes(Number(p.unit)))
+    : polls.slice();
   for (const el of [...wrap.children]) {
-    if (!units.includes(Number(el.dataset.unit))) el.remove();
+    const id = el.dataset.poll;
+    if (!id || !want.some((p) => String(p.id) === id)) el.remove();
   }
-  for (const u of units) {
-    const sig = [u, g.area, start, qty, g.fmt, window.LANG].join("|");
-    let card = wrap.querySelector(`.card[data-unit="${u}"]`);
+  if (!want.length) {
+    if (!wrap.querySelector(".empty")) {
+      const d = document.createElement("div");
+      d.className = "empty";
+      d.textContent = t("sl_polls_center");
+      wrap.appendChild(d);
+    }
+    return;
+  }
+  const empty = wrap.querySelector(".empty");
+  if (empty) empty.remove();
+  await Promise.all(want.map(async (p) => {
+    const sig = [p.id, p.unit, p.area, p.start, p.qty, p.writable, window.LANG].join("|");
+    let card = wrap.querySelector(`.card[data-poll="${p.id}"]`);
     if (!card) {
-      card = slaveTableCard(u, units.length > 1);
+      card = slavePollCard(p);
       wrap.appendChild(card);
     }
     if (card._sig !== sig) {
       card._sig = sig;
-      buildSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, u);
+      buildSlaveGrid(card.querySelector("tbody"), g, p);
     }
-    try {
-      const regs = await invoke("slave_read", { unit: u, area: g.area, start, qty });
-      fillSlaveGrid(card.querySelector("tbody"), g, start, qty, isBits, regs);
-    } catch { /* slave остановили посреди тика */ }
-  }
+    let regs = null;
+    if (SLV.running) {
+      try {
+        regs = await invoke("slave_read", { unit: p.unit, area: p.area, start: p.start, qty: Math.max(1, Math.min(2000, p.qty)) });
+      } catch { /* slave остановили посреди тика */ }
+    }
+    fillSlaveGrid(card.querySelector("tbody"), g, p, regs);
+  }));
 }
 
-function slaveTableCard(unit, showTitle) {
+function slavePollCard(p) {
   const card = document.createElement("div");
   card.className = "card";
-  card.dataset.unit = String(unit);
+  card.dataset.poll = String(p.id);
   const head = document.createElement("h3");
   head.className = "al-head";
-  head.textContent = `Slave ${unit}`;
-  head.hidden = !showTitle;
+  const area = SL_AREAS.find((a) => a.v === p.area);
+  const rw = p.area === "input" || p.area === "discrete" ? "RO" : (p.writable ? "RW" : "RO");
+  head.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">ID ${p.unit} · ${esc(area ? area.label : p.area)} · ${p.start}×${p.qty} · ${rw}</span></span>`;
+  head.appendChild(miniBtn(ICO.edit, () => {
+    slPollEditing = p;
+    $("slPollName").value = p.name;
+    $("slPollUnit").value = p.unit;
+    $("slPollArea").value = p.area;
+    $("slPollStart").value = p.start;
+    $("slPollQty").value = p.qty;
+    $("slPollRW").checked = p.writable;
+    $("detSlPoll").open = true;
+    const cb = $("slPollCancel");
+    if (cb) cb.hidden = false;
+  }));
+  head.appendChild(miniBtn(ICO.x, () => {
+    const g = slaveCfg();
+    g.polls = slavePollsCfg().filter((x) => x !== p);
+    slavePollsCfg();
+    renderSlavePolls();
+    if (SLV.running) footer(t("sl_need_restart"));
+  }));
   const table = document.createElement("table");
   table.className = "regtable";
   table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_value")}</th><th>${t("sl_th_raw")}</th></tr></thead>`;
@@ -3468,59 +3489,82 @@ function slaveTableCard(unit, showTitle) {
 
 function slaveStep(g, isBits) { return isBits ? 1 : fmtRegs(g.fmt); }
 
-function buildSlaveGrid(body, g, start, qty, isBits, unit) {
+/** Карточка диапазона: RW (03 Holding / 01 Coils с флажком) — поля ввода,
+    RO (04 Input / 02 Discrete или снятый флажок) — только значения. */
+function buildSlaveGrid(body, g, p) {
+  const isBits = p.area === "coils" || p.area === "discrete";
   const step = slaveStep(g, isBits);
-  const nRows = Math.max(1, Math.ceil(qty / step));
-  const unitOf = () => unit != null ? unit : (Number(g.editUnit) || SLV.editUnit);
+  const writable = (p.area === "holding" || p.area === "coils") && !!p.writable;
+  const nRows = Math.max(1, Math.ceil(p.qty / step));
   body.innerHTML = "";
   for (let i = 0; i < nRows; i++) {
-    const addr = start + i * step;
+    const addr = p.start + i * step;
     const tr = document.createElement("tr");
     tr.innerHTML = `<td class="mono">${addr}</td><td></td><td class="mono sub"></td>`;
     const valTd = tr.children[1], rawTd = tr.children[2];
-    if (isBits) {
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.onchange = async () => {
-        try { await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: [cb.checked ? 1 : 0] }); }
-        catch (e) { footer(String(e), true); }
-      };
-      valTd.appendChild(cb);
-      tr._input = cb;
+    if (writable) {
+      if (isBits) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.onchange = async () => {
+          try { await invoke("slave_write", { unit: p.unit, area: p.area, start: addr, values: [cb.checked ? 1 : 0] }); }
+          catch (e) { footer(String(e), true); }
+        };
+        valTd.appendChild(cb);
+        tr._input = cb;
+      } else {
+        const inp = document.createElement("input");
+        inp.className = "slin";
+        inp.title = t("row_write_hint");
+        inp.onchange = async () => {
+          try {
+            const regs = regEncode(inp.value, "u16");
+            await invoke("slave_write", { unit: p.unit, area: p.area, start: addr, values: regs });
+            slaveReadAndFill();
+          } catch (e) { footer(String(e), true); }
+        };
+        valTd.appendChild(inp);
+        tr._input = inp;
+      }
     } else {
-      const inp = document.createElement("input");
-      inp.className = "slin";
-      inp.title = t("row_write_hint");
-      inp.onchange = async () => {
-        try {
-          const regs = regEncode(inp.value, g.fmt);
-          await invoke("slave_write", { unit: unitOf(), area: g.area, start: addr, values: regs });
-          slaveReadAndFill();
-        } catch (e) { footer(String(e), true); }
-      };
-      valTd.appendChild(inp);
-      tr._input = inp;
+      const span = document.createElement("span");
+      span.className = "slro";
+      valTd.appendChild(span);
+      tr._input = span;
     }
     tr._rawTd = rawTd;
     body.appendChild(tr);
   }
 }
 
-function fillSlaveGrid(body, g, start, qty, isBits, regs) {
+function fillSlaveGrid(body, g, p, regs) {
+  const isBits = p.area === "coils" || p.area === "discrete";
   const step = slaveStep(g, isBits);
-  const nRows = Math.max(1, Math.ceil(qty / step));
+  const nRows = Math.max(1, Math.ceil(p.qty / step));
   for (let i = 0; i < nRows; i++) {
     const tr = body.children[i];
     if (!tr) { return; }
-    const slice = regs.slice(i * step, (i + 1) * step);
+    const slice = regs ? regs.slice(i * step, (i + 1) * step) : [];
+    const isInput = tr._input.tagName === "INPUT";
     if (isBits) {
-      if (tr._input !== document.activeElement) tr._input.checked = (Number(slice[0]) || 0) !== 0;
+      if (isInput) {
+        if (tr._input !== document.activeElement) tr._input.checked = regs ? (Number(slice[0]) || 0) !== 0 : false;
+      } else {
+        tr._input.textContent = regs ? ((Number(slice[0]) || 0) ? "1" : "0") : "—";
+      }
       tr._rawTd.textContent = "";
-    } else {
-      const v = regDecode(slice, g.fmt)[0];
+    } else if (regs) {
+      const v = regDecode(slice, "u16")[0];
       const txt = Number.isFinite(v) ? String(Math.round(v * 10000) / 10000) : "—";
-      if (tr._input !== document.activeElement) tr._input.value = txt;
+      if (isInput) {
+        if (tr._input !== document.activeElement) tr._input.value = txt;
+      } else {
+        tr._input.textContent = txt;
+      }
       tr._rawTd.textContent = regBitsText(slice, "hex");
+    } else {
+      if (isInput) tr._input.value = ""; else tr._input.textContent = "—";
+      tr._rawTd.textContent = "";
     }
   }
 }
@@ -3597,16 +3641,10 @@ function addWidget() {
     item.poll = pid;
     item.addr = addr;
     item.label = poll ? regLabel(poll, addr) : String(addr);
-    // П. 2: битовые виджеты привязываются к ИМЕНИ диапазона (whole-режим),
-    // бит выбирается в свойствах; если выбранный адрес — база опроса и у
-    // опроса есть именованные биты, сразу подсказываем про свойства.
-    const bitWidget = item.type === "lamp" || item.type === "state" || item.type === "button";
-    if (bitWidget) {
-      item.bit = null;
+    // П. 2: для битовых элементов сразу подсказываем, где выбрать бит.
+    if (item.type === "lamp" || item.type === "state" || item.type === "button") {
       const labels = bitLabelsOf(cfg, pid, addr);
-      if (labels && Object.keys(labels).length) {
-        footer(t("w_bit_hint"));
-      }
+      if (labels && Object.keys(labels).length) footer(t("w-bit-hint"));
     }
   }
   // Настраиваемые дефолты по типу — всё правится двойным кликом.
