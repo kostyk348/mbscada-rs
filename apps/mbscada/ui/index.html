@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-app-version="1.23.0">
+<html lang="ru" data-app-version="1.24.0">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=1.23.0" />
-    <link rel="stylesheet" href="theme.css?v=1.23.0" />
-    <link rel="stylesheet" href="bits.css?v=1.23.0" />
+    <link rel="stylesheet" href="styles.css?v=1.24.0" />
+    <link rel="stylesheet" href="theme.css?v=1.24.0" />
+    <link rel="stylesheet" href="bits.css?v=1.24.0" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -331,8 +331,16 @@
               <label><span data-i="f_addr">Адрес</span> <input id="slPollStart" type="number" min="0" max="65535" value="0" /></label>
               <label><span data-i="f_qty">Кол-во</span> <input id="slPollQty" type="number" min="1" max="65536" value="16" /></label>
               <label><span data-i="f_fmt">Формат</span> <select id="slPollFmt"></select></label>
+              <label><span data-i="f_unit">Ед.</span> <input id="slPollLabel" value="" /></label>
               <label class="check" title="для 03 Holding и 01 Coils: мастер может писать; 04 Input и 02 Discrete всегда только чтение">
                 <input id="slPollRW" type="checkbox" checked /> <span data-i="sl_poll_rw">запись разрешена (RW)</span></label>
+              <div class="formbtns" id="slPresets">
+                <button type="button" class="mini" data-pre="holding">03 Holding 0×32</button>
+                <button type="button" class="mini" data-pre="input">04 Input 0×32</button>
+                <button type="button" class="mini" data-pre="coils">01 Coils 0×16</button>
+                <button type="button" class="mini" data-pre="discrete">02 Discrete 0×16</button>
+                <button type="button" class="mini" data-pre="f32">03 f32 0×8</button>
+              </div>
               <div class="formbtns">
                 <button type="submit" id="slPollSubmit" class="primary" data-i="sl_poll_save">Сохранить</button>
                 <button type="button" id="slPollCancel" class="mini" data-i="b_cancel" hidden>Отмена</button>
@@ -838,12 +846,12 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js?v=1.23.0"></script>
-    <script src="i18n.js?v=1.23.0"></script>
-    <script src="bits.js?v=1.23.0"></script>
-    <script src="slave-utils.js?v=1.23.0"></script>
-    <script src="trend.js?v=1.23.0"></script>
-    <script src="main.js?v=1.23.0"></script>
+    <script src="vendor/fluent-bundle.js?v=1.24.0"></script>
+    <script src="i18n.js?v=1.24.0"></script>
+    <script src="bits.js?v=1.24.0"></script>
+    <script src="slave-utils.js?v=1.24.0"></script>
+    <script src="trend.js?v=1.24.0"></script>
+    <script src="main.js?v=1.24.0"></script>
   
 </body>
 </html>

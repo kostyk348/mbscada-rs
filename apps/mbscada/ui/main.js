@@ -2409,6 +2409,7 @@ function wireForms() {
       qty: Math.max(1, Math.min(65536, Number($("slPollQty").value) || 16)),
       fmt: $("slPollFmt").value || "u16",
       writable: $("slPollRW").checked,
+      label: ($("slPollLabel") ? $("slPollLabel").value.trim() : ""),
     };
     if (slPollEditing) Object.assign(slPollEditing, data);
     else g.polls = slavePollsCfg().concat([{ id: "slp" + Date.now().toString(36), ...data }]);
@@ -2421,6 +2422,28 @@ function wireForms() {
     slaveReadAndFill();
     if (SLV.running) footer(t("sl_need_restart"));
   };
+  // Пресеты диапазонов (v1.24): заполняют форму одним кликом — как «задание
+  // регистров» в Modbus Poll, только быстрее.
+  const prr = $("slPresets");
+  if (prr) prr.querySelectorAll("button[data-pre]").forEach((b) => {
+    b.onclick = () => {
+      const set = {
+        coils: ["coils", 0, 16, "u16"],
+        discrete: ["discrete", 0, 16, "u16"],
+        input: ["input", 0, 32, "u16"],
+        holding: ["holding", 0, 32, "u16"],
+        f32: ["holding", 0, 8, "f32_cdab"],
+      }[b.dataset.pre];
+      if (!set) return;
+      $("slPollArea").value = set[0];
+      $("slPollStart").value = set[1];
+      $("slPollQty").value = set[2];
+      $("slPollFmt").value = set[3];
+      $("detSlPoll").open = true;
+      const nm = $("slPollName");
+      if (nm) nm.focus();
+    };
+  });
   const spc = $("slPollCancel");
   if (spc) spc.onclick = () => {
     slPollEditing = null;
@@ -2506,6 +2529,10 @@ function wireForms() {
       // Рельса «Slave: соединение» — DOM держим скрытым вне вкладки слейва.
       const scp = $("slaveConnPanel");
       if (scp) scp.hidden = v !== "slave";
+      // Панель «Опросы слейва» (v1.24): раньше оставалась hidden навсегда —
+      // пользователь вообще не видел список опросов слейва.
+      const spp = $("slavePollPanel");
+      if (spp) spp.hidden = v !== "slave";
       $("viewTables").hidden = v !== "tables";
       $("viewSchema").hidden = v !== "schema";
       if ($("viewScan")) {
@@ -3162,7 +3189,7 @@ function renderSlavePolls() {
   // «функция @адрес×кол-во · ID · формат · RW», ▲▼ меняют порядок
   // (= порядок таблиц в центре), правка и удаление.
   if (!sigChanged("slpolls", [window.LANG,
-    polls.map((p) => [p.id, p.name, p.unit, p.area, p.start, p.qty, p.fmt, p.writable]),
+    polls.map((p) => [p.id, p.name, p.unit, p.area, p.start, p.qty, p.fmt, p.writable, p.label || ""]),
     slPollEditing ? slPollEditing.id : null])) return;
   box.innerHTML = "";
   for (const p of polls) {
@@ -3173,6 +3200,20 @@ function renderSlavePolls() {
     el.innerHTML = `<span class="grow"><b>${esc(p.name)}</b> <span class="sub">${esc(SL_FUNC[p.area] || p.area)} @${p.start}×${p.qty} · ID ${p.unit} · ${FMTL[p.fmt] || p.fmt} · ${rw}</span></span>`;
     if (i > 0) el.appendChild(miniBtn("▲", () => moveSlavePoll(i, -1), t("poll_up")));
     if (i < polls.length - 1) el.appendChild(miniBtn("▼", () => moveSlavePoll(i, 1), t("poll_down")));
+    // Дублировать (v1.24): быстрое «задание регистров» на основе существующего.
+    el.appendChild(miniBtn("\u29c9", (ev) => {
+      ev.stopPropagation();
+      const g = slaveCfg();
+      const cp = JSON.parse(JSON.stringify(p));
+      cp.id = "slp" + Date.now().toString(36);
+      cp.name = p.name + " " + t("sl_copy");
+      g.polls.splice(i + 1, 0, cp);
+      g.pollsDeleted = false;
+      slavePollsCfg();
+      renderSlavePolls();
+      slaveReadAndFill();
+      if (SLV.running) footer(t("sl_need_restart"));
+    }, t("poll_dup")));
     el.appendChild(miniBtn(ICO.edit, (ev) => {
       ev.stopPropagation();
       slPollEditing = p;
@@ -3183,6 +3224,8 @@ function renderSlavePolls() {
       $("slPollQty").value = p.qty;
       $("slPollFmt").value = p.fmt || "u16";
       $("slPollRW").checked = p.writable;
+      const lb = $("slPollLabel");
+      if (lb) lb.value = p.label || "";
       $("detSlPoll").open = true;
       const cb = $("slPollCancel");
       if (cb) cb.hidden = false;
@@ -3215,6 +3258,7 @@ function moveSlavePoll(i, dir) {
   const wrap = $("slTables");
   if (wrap) for (const c of [...wrap.children]) c._sig = null;
   slaveReadAndFill();
+  if (SLV.running) footer(t("sl_need_restart"));
 }
 
 function endSlPollEdit() {
@@ -3699,7 +3743,7 @@ function slaveBuildGrid(card, p) {
     valTd.title = t("disp_hint");
     valTd.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); cycleSlaveRowDisp(p.id, addr); };
     rec.rows.set(key, tr);
-    rec.cells.set(key, { val: tr.children[2].firstChild, q: tr.children[5], spark: tr.children[3] });
+    rec.cells.set(key, { val: tr.children[2].firstChild, q: tr.children[5], spark: tr.children[3], u: tr.children[4] });
     body.appendChild(tr);
   }
   card._rec = rec;
@@ -3725,6 +3769,7 @@ function slaveFillGrid(card, p, regs) {
     const q = regs ? "good" : "off";
     cell.q.className = q;
     cell.q.textContent = q;
+    if (cell.u) cell.u.textContent = p.label || "";
     // Тренд (спарклайн) и мигание строки при изменении — как у мастера (v1.23).
     const vNum = regs ? parseFloat(dec) : NaN;
     const changed = Number.isFinite(vNum) && rec.prev.has(key) && rec.prev.get(key) !== vNum;
