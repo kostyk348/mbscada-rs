@@ -257,12 +257,15 @@ table.regtable tr.row { cursor: pointer; }
 table.regtable tr.row:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* Мигает не вся строка прозрачностью (текст уходил ниже AA) — фоновая
    подсветка аварии и пульс ячейки «Авария» (ISA-101/18.2, аудит v1.24). */
-tr.blink { animation: rowPulse 1.2s ease-in-out infinite; }
+/* Мигание — затемняющая шторка поверх ячейки (inset box-shadow), а не свой
+   background: иначе анимация перекрывала inline-фон правила (цвет ветки
+   демо-проекта) и белый текст оказывался на бледно-розовом. */
+tr.blink td { animation: rowPulse 1.2s ease-in-out infinite; }
 @keyframes rowPulse {
-  0%, 100% { background: rgba(255, 107, 122, 0.16); }
-  50% { background: rgba(255, 107, 122, 0.05); }
+  0%, 100% { box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0); }
+  50% { box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.38); }
 }
-tr.blink td:last-child { animation: alPulse 1.1s ease-in-out infinite; }
+tr.blink td:last-child { animation: rowPulse 1.2s ease-in-out infinite, alPulse 1.1s ease-in-out infinite; }
 
 /* value sparkline cell (84px: в двухколоночной сетке карточек колонки
    таблицы должны помещаться без переноса имён) */
@@ -742,7 +745,7 @@ summary:focus-visible, [tabindex]:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
-  tr.blink { animation: none; background: rgba(255, 107, 122, 0.12); }
+  tr.blink td { animation: none; box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.3); }
   tr.blink td:last-child, .al-item.lv-hihi:not(.ack) .al-dot, tr.flashrow td { animation: none; }
 }
 

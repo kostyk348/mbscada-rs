@@ -3503,8 +3503,10 @@ async function slaveTick() {
       fillSlaveUnitSelect();
     }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
-    // Автогенерация шлёт запись каждые 300 мс — только пока вкладка слейва видна.
-    if (SLV.running) { SLV.err = ""; if (vis) slaveGen(); }
+    // Автогенерация нужна всегда, пока симулятор запущен (демо-проект уходит на
+    // вкладку «Схема» — без неё значения замирали). При gen="none" slaveGen()
+    // выходит сразу и ничего не шлёт, так что скрытая вкладка ничего не стоит.
+    if (SLV.running) { SLV.err = ""; slaveGen(); }
     if (vis || document.querySelector('#floatLayer .card[data-poll^="slp"][data-floated="1"]')) { renderSlaveStatus(); await slaveReadAndFill(); }
   } catch { /* приложение закрывается */ }
   finally { SLV.busy = false; }
