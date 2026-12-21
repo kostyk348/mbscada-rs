@@ -845,13 +845,6 @@ async function boot() {
   refresh();
   // Тихая проверка обновлений на старте: баннер — только если есть новая версия.
   setTimeout(() => updCheck(true), 2500);
-  // Первый запуск без проекта — предлагаем тур один раз.
-  try {
-    if (hasTauri && !localStorage.getItem("mbscada.tourDone") &&
-        !cfg.connections.length && !cfg.polls.length) {
-      setTimeout(() => { if (!TUT.active && !cfg.connections.length) tourStart(0); }, 600);
-    }
-  } catch { /* без localStorage */ }
   if (!hasTauri) {
     footer(t("no_tauri"), true);
   }
@@ -1332,7 +1325,21 @@ function buildGrid(grid) {
   const computed = (snap && snap.computed) || [];
   if (computed.length) grid.appendChild(computedCard(computed));
   const polls = snap && snap.polls.length ? snap.polls : cfg.polls.map((p) => ({ ...p, rows: [], last_poll_ms: 0 }));
-  if (!polls.length) { if (!computed.length) grid.innerHTML = `<div class="empty pad">${esc(t("grid_empty"))}</div>`; return; }
+  if (!polls.length) {
+    if (!computed.length) {
+      grid.innerHTML = `<div class="empty-state">
+        <div class="es-title">${esc(t("empty_title"))}</div>
+        <div class="es-text">${esc(t("empty_text"))}</div>
+        <div class="es-actions">
+          <button type="button" class="primary" id="btnEmptyDemo">🚀 ${esc(t("tour_demo"))}</button>
+          <button type="button" id="btnEmptyTour">${esc(t("empty_tour"))}</button>
+        </div>
+      </div>`;
+      const ed = $("btnEmptyDemo"); if (ed) ed.onclick = () => demoProject();
+      const et = $("btnEmptyTour"); if (et) et.onclick = () => tourStart(0);
+    }
+    return;
+  }
   const cfgById = {};
   cfg.polls.forEach((q) => { cfgById[q.id] = q; });
   for (const p of polls) {
@@ -2426,8 +2433,7 @@ function wireForms() {
   // Slave-симулятор: старт/стоп + сохранение настроек в проекте.
   const sbs = $("slBtnStart");
   if (sbs) sbs.onclick = slaveStart;
-  const sua = $("slUnitAdd");
-  if (sua) sua.onclick = () => slaveUnitAdd();
+  slaveWireUnits();
   // П. 8 (раунд 2): формы списков «Соединения слейва» и «Опросы слейва».
   const scf = $("slConnForm");
   if (scf) scf.onsubmit = (e) => {
@@ -2467,10 +2473,18 @@ function wireForms() {
   if (spf) spf.onsubmit = (e) => {
     e.preventDefault();
     const g = slaveCfg();
-    g.pollsDeleted = false;
+    const errEl = $("slPollErr");
+    const err = (m) => { if (errEl) { errEl.textContent = m || ""; errEl.hidden = !m; } };
+    fillSlavePollUnitSelect();
+    const cfgs = slaveUnitsCfg();
+    const unit = Number($("slPollUnit").value);
+    const u = cfgs.find((c) => c.unit === unit);
+    if (!u) { err(t("sl_poll_err_unit")); return; }
+    const polls = slavePollsCfg();
+    const defName = t("sl_range_def") + " " + (polls.length + 1);
     const data = {
-      name: $("slPollName").value.trim() || t("sl_range_def"),
-      unit: Math.max(0, Math.min(247, Number($("slPollUnit").value) || 1)),
+      name: $("slPollName").value.trim() || defName,
+      unit,
       area: $("slPollArea").value,
       start: Math.max(0, Math.min(65535, Number($("slPollStart").value) || 0)),
       qty: Math.max(1, Math.min(65536, Number($("slPollQty").value) || 16)),
@@ -2478,16 +2492,26 @@ function wireForms() {
       writable: $("slPollRW").checked,
       label: ($("slPollLabel") ? $("slPollLabel").value.trim() : ""),
     };
+    if (data.start + data.qty > u.size) { err(tfmt("sl_poll_err_bounds", { max: u.size - 1 })); return; }
+    const ov = polls.find((p) => p !== slPollEditing && Number(p.unit) === unit && p.area === data.area &&
+      data.start < p.start + p.qty && p.start < data.start + data.qty);
+    if (ov) { err(tfmt("sl_poll_err_overlap", { name: ov.name })); return; }
+    err("");
+    g.pollsDeleted = false;
     if (slPollEditing) Object.assign(slPollEditing, data);
-    else g.polls = slavePollsCfg().concat([{ id: "slp" + Date.now().toString(36), ...data }]);
+    else g.polls = polls.concat([{ id: "slp" + Date.now().toString(36), ...data }]);
     slPollEditing = null;
     slavePollsCfg();
     renderSlavePolls();
-    $("detSlPoll").open = false;
+    renderSlaveUnits();
+    fillSlavePollUnitSelect(unit);
+    $("slPollName").value = "";
+    $("slPollStart").value = String(data.start + data.qty);
     const cb = $("slPollCancel");
     if (cb) cb.hidden = true;
     slaveReadAndFill();
-    if (SLV.running) footer(t("sl_need_restart"));
+    renderSlaveDirty();
+    const nm = $("slPollName"); if (nm) nm.focus();
   };
   // Пресеты диапазонов (v1.24): заполняют форму одним кликом — как «задание
   // регистров» в Modbus Poll, только быстрее.
@@ -2973,7 +2997,7 @@ function batchBitRules() {
 /* The app answers as a Modbus device (mb-sim on a TCP port), so the master
    side (the tables) and the slave side are both local. The register grid
    edits the slave's data model live; the auto-generator animates it. */
-const SLV = { running: false, addr: "", unit: 1, units: [], editUnit: 1, rtu: false, mode: "", clients: 0, gridSig: null, err: "" };
+const SLV = { running: false, addr: "", unit: 1, units: [], editUnit: 1, rtu: false, mode: "", clients: 0, gridSig: null, err: "", sig: null };
 
 function slaveCfg() {
   if (!cfg.slave || typeof cfg.slave !== "object") cfg.slave = {};
@@ -3006,6 +3030,16 @@ function slaveCfg() {
 
 /** Устройства на шине (отзыв v1.13): список {unit, size, delay, mode} в cfg.slave.
  *  Мигрирует из старого поля units ("1,2,3") + areaSize. */
+function nextFreeUnitSlot(usedSet) {
+  for (let i = 1; i <= 247; i++) if (!usedSet.has(i)) return i;
+  return null;
+}
+
+/** Устройства на шине: список {unit, size, delay, mode, exc?, ranges[]}.
+ *  Мигрирует из старого поля units ("1,2,3") + areaSize. НЕ удаляет строки при
+ *  дублях ID (раньше slaveUnitsCfg() молча выбрасывала вторую строку вместе с
+ *  настройками — правка ID на занятый теряла устройство); дубли разводятся на
+ *  свободные ID функцией ниже. Нормализуем НА МЕСТЕ: объекты не пересоздаём. */
 function slaveUnitsCfg() {
   const g = slaveCfg();
   if (!Array.isArray(g.unitsCfg) || !g.unitsCfg.length) {
@@ -3014,85 +3048,415 @@ function slaveUnitsCfg() {
       : [Number(g.unit) || 1];
     const sz = (typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
       ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536;
-    g.unitsCfg = ids.map((u) => ({ unit: u, size: sz, delay: 0, mode: "ok" }));
+    g.unitsCfg = ids.map((u) => ({ unit: u, size: sz, delay: 0, mode: "ok", ranges: [] }));
   }
-  // Нормализуем НА МЕСТЕ: объекты не пересоздаём — на них держатся
-  // обработчики строк таблицы (иначе тик снапшота «отвязывал» правки).
   for (const c of g.unitsCfg) {
-    c.unit = Math.max(0, Math.min(247, Number(c.unit) || 1));
-    c.size = Math.max(1, Math.min(65536, Number(c.size) || 65536));
-    c.delay = Math.max(0, Math.min(60000, Number(c.delay) || 0));
+    const u = Number(c.unit);
+    c.unit = Number.isFinite(u) ? Math.max(0, Math.min(247, Math.trunc(u))) : 1;
+    const sz = Number(c.size);
+    c.size = Number.isFinite(sz) ? Math.max(1, Math.min(65536, Math.trunc(sz))) : 65536;
+    const dl = Number(c.delay);
+    c.delay = Number.isFinite(dl) ? Math.max(0, Math.min(60000, Math.trunc(dl))) : 0;
     c.mode = c.mode === "silent" || c.mode === "exc" ? c.mode : "ok";
+    if (c.mode === "exc") c.exc = 2; else delete c.exc;
     c.ranges = Array.isArray(c.ranges) ? c.ranges : [];
   }
-  g.unitsCfg.sort((a, b) => a.unit - b.unit);
-  const seen = new Set();
-  g.unitsCfg = g.unitsCfg.filter((c) => { if (seen.has(c.unit)) return false; seen.add(c.unit); return true; });
+  // Дубли ID (из старых проектов) разводим на свободные ID, не теряя строки.
+  const used = new Set();
+  for (const c of g.unitsCfg) {
+    if (used.has(c.unit)) {
+      const free = nextFreeUnitSlot(used);
+      if (free != null) c.unit = free;
+    }
+    used.add(c.unit);
+  }
+  if (g.unitsCfg.length > 247) g.unitsCfg.length = 247;
   g.units = g.unitsCfg.map((c) => c.unit).join(",");
-  g.unit = g.unitsCfg[0].unit;
+  g.unit = g.unitsCfg.length ? g.unitsCfg[0].unit : 1;
   if (!g.unitsCfg.some((c) => c.unit === Number(g.editUnit))) g.editUnit = g.unit;
   return g.unitsCfg;
 }
 
-/** Таблица «Устройства на шине»: ID, диапазон, задержка, error simulator. */
+/** Сообщение панели «Устройства на шине» (#slUnitMsg, aria-live). */
+function slUnitMsg(text, isErr) {
+  const el = $("slUnitMsg");
+  if (!el) return;
+  if (el._tm) { clearTimeout(el._tm); el._tm = 0; }
+  el.textContent = text || "";
+  el.className = "sl-msg" + (isErr ? " bad" : " good");
+  el.hidden = !text;
+  if (text && !isErr) el._tm = setTimeout(() => { el.hidden = true; }, 6000);
+}
+
+/** Опросы конкретного устройства. */
+function unitPolls(unit) {
+  return slavePollsCfg().filter((p) => Number(p.unit) === Number(unit));
+}
+
+function slAutoPollOn() {
+  const cb = $("slUnitAutoPoll");
+  return !cb || cb.checked;
+}
+
+/** Опрос по умолчанию для нового устройства (03 Holding 0×16 RW), если включён чекбокс. */
+function makeUnitDefaultPoll(c) {
+  const g = slaveCfg();
+  const qty = Math.min(16, Math.max(1, Number(c.size) || 16));
+  const p = {
+    id: "slp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    name: `${t("sl_range_def")} ${c.unit}`, unit: c.unit, area: "holding",
+    start: 0, qty, writable: true, fmt: "u16",
+  };
+  g.polls = slavePollsCfg().concat([p]);
+  g.pollsDeleted = false;
+}
+
+/** Сводная подпись текущей конфигурации slave — сравнивается с SLV.sig
+    (что реально запущено), чтобы показать «изменения не применены». */
+function slaveRunSig() {
+  try {
+    slaveSyncRanges();
+    const g = slaveCfg();
+    const conn = slaveActiveConn();
+    const sz = (typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
+      ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536;
+    const cfgs = slaveUnitsCfg().map((c) => [c.unit, c.size, c.delay, c.mode, c.mode === "exc" ? 2 : 0,
+      (c.ranges || []).map((r) => [r.area, r.start, r.qty, !!r.writable])]);
+    return JSON.stringify([conn.kind, conn.port, conn.serial, g.area, g.addr, g.qty, cfgs, sz]);
+  } catch (e) { return String(e); }
+}
+
+/** Баннер «изменения не применены» + кнопка «Применить» (перезапуск slave). */
+function renderSlaveDirty() {
+  const d = $("slDirty"), b = $("slBtnApply");
+  if (!d && !b) return;
+  const dirty = !!(SLV.running && SLV.sig && slaveRunSig() !== SLV.sig);
+  if (d) d.hidden = !dirty;
+  if (b) b.hidden = !dirty;
+}
+
+/** Выбор slave ID в форме опроса — только из устройств на шине (без сирот). */
+function fillSlavePollUnitSelect(forceUnit) {
+  const sel = $("slPollUnit");
+  if (!sel) return;
+  const cfgs = slaveUnitsCfg();
+  const polls = slavePollsCfg();
+  const units = new Set(cfgs.map((c) => c.unit));
+  for (const p of polls) units.add(Number(p.unit));
+  const sorted = [...units].sort((a, b) => a - b);
+  const cur = forceUnit != null ? String(forceUnit) : (sel.value || String(slaveCfg().editUnit != null ? slaveCfg().editUnit : (sorted[0] ?? 1)));
+  const opts = sorted.map((u) => {
+    const k = polls.filter((p) => Number(p.unit) === u).length;
+    const orphan = !cfgs.some((c) => c.unit === u) ? " ⚠" : "";
+    return `<option value="${u}">ID ${u} · ${k}${orphan}</option>`;
+  }).join("");
+  const sig = window.LANG + "|" + opts;
+  if (sel._sig !== sig) { sel.innerHTML = opts; sel._sig = sig; }
+  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+  else if (sel.options.length) sel.selectedIndex = 0;
+}
+
+/** Таблица «Устройства на шине»: ID, Ошибки, Задержка, Опросов, Размер, действия.
+    Полная перерисовка — только структурные изменения (добавить/удалить/дубль/
+    новая ID); правки полей идут через делегированный change и tbody не рвут. */
 function renderSlaveUnits() {
   const tb = $("slUnitRows");
   if (!tb) return;
-  const g = slaveCfg();
   const cfgs = slaveUnitsCfg();
   tb.innerHTML = "";
   for (const c of cfgs) {
     const tr = document.createElement("tr");
+    tr.dataset.unit = String(c.unit);
+    const k = unitPolls(c.unit).length;
+    const pollsCell = k > 0
+      ? `<button type="button" class="mini u-polls" title="${esc(t("sl_unit_polls_add"))}" aria-label="${esc(t("sl_unit_polls_add"))}">${k} ▸</button>`
+      : `<span class="sub" title="${esc(t("sl_unit_polls_zero_title"))}">${esc(t("sl_unit_polls_zero"))}</span>`;
     tr.innerHTML = `
-      <td><input class="u-id" type="number" min="0" max="247" value="${c.unit}" /></td>
-      <td><input class="u-size" type="number" min="1" max="65536" value="${c.size}" /></td>
-      <td><input class="u-delay" type="number" min="0" max="60000" value="${c.delay}" /></td>
-      <td>
-        <select class="u-mode">
+      <td><input class="u-id" type="number" min="0" max="247" step="1" value="${c.unit}" aria-label="${esc(t("sl_col_id"))}" /></td>
+      <td><select class="u-mode" aria-label="${esc(t("sl_col_mode"))}">
           <option value="ok"${c.mode === "ok" ? " selected" : ""}>${esc(t("sl_mode_ok"))}</option>
           <option value="silent"${c.mode === "silent" ? " selected" : ""}>${esc(t("sl_mode_silent"))}</option>
           <option value="exc"${c.mode === "exc" ? " selected" : ""}>${esc(t("sl_mode_exc"))}</option>
-        </select>
-      </td>
-      <td><button class="mini u-del" title="${esc(t("w_del"))}">${ICO.x}</button></td>`;
-    const changed = () => {
-      slaveUnitsCfg();
-      g.unitsCfg = g.unitsCfg;
-      if (SLV.running) footer(t("sl_need_restart"));
-    };
-    tr.querySelector(".u-id").onchange = (e) => { c.unit = Number(e.target.value); slaveUnitsCfg(); renderSlaveUnits(); fillSlaveUnitSelect(); changed(); };
-    tr.querySelector(".u-size").onchange = (e) => { c.size = Number(e.target.value); changed(); };
-    tr.querySelector(".u-delay").onchange = (e) => { c.delay = Number(e.target.value); changed(); };
-    tr.querySelector(".u-mode").onchange = (e) => { c.mode = e.target.value; changed(); };
-    tr.querySelector(".u-del").onclick = () => {
-      const cur = slaveUnitsCfg();
-      if (cur.length <= 1) { footer(t("sl_units_need"), true); return; }
-      g.unitsCfg = cur.filter((x) => x !== c);
-      slaveUnitsCfg();
-      renderSlaveUnits();
-      fillSlaveUnitSelect();
-      changed();
-    };
+        </select></td>
+      <td><input class="u-delay" type="number" min="0" max="60000" step="1" value="${c.delay}" aria-label="${esc(t("sl_col_delay"))}" /></td>
+      <td class="u-pl">${pollsCell}</td>
+      <td><input class="u-size" type="number" min="1" max="65536" step="1" value="${c.size}" aria-label="${esc(t("sl_col_size"))}" /></td>
+      <td class="u-act">
+        <button type="button" class="mini u-dup" title="${esc(t("sl_unit_dup"))}" aria-label="${esc(t("sl_unit_dup"))}">⧉</button>
+        <button type="button" class="mini u-del" title="${esc(t("w_del"))}" aria-label="${esc(t("w_del"))}">${ICO.x}</button>
+      </td>`;
     tb.appendChild(tr);
+  }
+  slaveWireUnits();
+  renderSlaveDirty();
+}
+
+/** Делегированные обработчики панели устройств (один раз на #slUnitRows). */
+function slaveWireUnits() {
+  const tb = $("slUnitRows");
+  if (!tb) return;
+  if (!tb._wired) {
+    tb._wired = true;
+    tb.addEventListener("change", onSlUnitChange);
+    tb.addEventListener("click", onSlUnitClick);
+    tb.addEventListener("keydown", onSlUnitKey);
+  }
+  const add = $("slUnitAdd");
+  if (add && !add._wired) { add._wired = true; add.onclick = () => slaveUnitAdd(); }
+  const rg = $("slUnitRangeAdd");
+  if (rg && !rg._wired) { rg._wired = true; rg.onclick = () => slaveUnitsAddRange(); }
+  const inp = $("slUnitRange");
+  if (inp && !inp._wired) {
+    inp._wired = true;
+    inp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); slaveUnitsAddRange(); }
+    });
+  }
+  const ap = $("slBtnApply");
+  if (ap && !ap._wired) { ap._wired = true; ap.onclick = () => slaveStart(); }
+  const tpl = $("slUnitTpl");
+  if (tpl && !tpl._wired) {
+    tpl._wired = true;
+    try {
+      const v = localStorage.getItem("mbscada.slUnitTpl");
+      if (v && ["ok", "silent", "exc", "slow"].includes(v)) tpl.value = v;
+    } catch { /* ignore */ }
+    tpl.onchange = () => { try { localStorage.setItem("mbscada.slUnitTpl", tpl.value); } catch { /* ignore */ } };
   }
 }
 
-/** Добавить устройство с первым свободным ID. */
+function onSlUnitChange(ev) {
+  const el = ev.target;
+  if (!el || !el.closest) return;
+  const tr = el.closest("tr[data-unit]");
+  if (!tr) return;
+  const unitNow = Number(tr.dataset.unit);
+  const cfgs = slaveUnitsCfg();
+  const c = cfgs.find((x) => x.unit === unitNow);
+  if (!c) return;
+  const mark = (bad) => {
+    el.setAttribute("aria-invalid", bad ? "true" : "false");
+    if (bad) el.classList.add("in-invalid"); else el.classList.remove("in-invalid");
+  };
+  if (el.classList.contains("u-id")) {
+    const v = SlaveUtils.validateUnitField("unit", el.value, cfgs, c);
+    if (!v.ok) {
+      mark(true);
+      if (v.code === "dup") slUnitMsg(tfmt("sl_unit_err_dup", { n: v.n }), true);
+      else if (v.code === "range") slUnitMsg(tfmt("sl_unit_err_range", { lo: v.lo, hi: v.hi }), true);
+      else slUnitMsg(t("sl_unit_err_nan"), true);
+      el.value = String(c.unit); // вернуть валидное значение — строка не теряется
+      return;
+    }
+    mark(false);
+    if (v.value === c.unit) { el.value = String(c.unit); return; }
+    const from = c.unit;
+    const g = slaveCfg();
+    const moved = SlaveUtils.renameUnitRefs(slavePollsCfg(), from, v.value);
+    if (Number(g.editUnit) === from) g.editUnit = v.value;
+    c.unit = v.value;
+    cfgs.sort((a, b) => a.unit - b.unit);
+    slaveUnitsCfg();
+    renderSlaveUnits(); renderSlavePolls(); fillSlaveUnitSelect(); fillSlavePollUnitSelect();
+    slaveReadAndFill();
+    if (moved) slUnitMsg(tfmt("sl_unit_renamed", { n: moved }), false);
+    renderSlaveDirty();
+    const ntr = $("slUnitRows") && $("slUnitRows").querySelector(`tr[data-unit="${v.value}"] .u-id`);
+    if (ntr) ntr.focus();
+    return;
+  }
+  if (el.classList.contains("u-size")) {
+    const v = SlaveUtils.validateUnitField("size", el.value, cfgs, c);
+    if (!v.ok) { mark(true); slUnitMsg(tfmt("sl_unit_err_range", { lo: v.lo, hi: v.hi }), true); el.value = String(c.size); return; }
+    mark(false); c.size = v.value; renderSlaveDirty(); return;
+  }
+  if (el.classList.contains("u-delay")) {
+    const v = SlaveUtils.validateUnitField("delay", el.value, cfgs, c);
+    if (!v.ok) { mark(true); slUnitMsg(tfmt("sl_unit_err_range", { lo: v.lo, hi: v.hi }), true); el.value = String(c.delay); return; }
+    mark(false); c.delay = v.value; renderSlaveDirty(); return;
+  }
+  if (el.classList.contains("u-mode")) {
+    c.mode = el.value === "silent" || el.value === "exc" ? el.value : "ok";
+    if (c.mode === "exc") c.exc = 2; else delete c.exc;
+    el.value = c.mode;
+    renderSlaveDirty();
+  }
+}
+
+function onSlUnitKey(ev) {
+  const el = ev.target;
+  if (!el || !el.matches || !el.matches("input,select")) return;
+  if (ev.key !== "Escape") return;
+  const tr = el.closest && el.closest("tr[data-unit]");
+  if (!tr) return;
+  const c = slaveUnitsCfg().find((x) => x.unit === Number(tr.dataset.unit));
+  if (!c) return;
+  if (el.classList.contains("u-id")) el.value = String(c.unit);
+  else if (el.classList.contains("u-size")) el.value = String(c.size);
+  else if (el.classList.contains("u-delay")) el.value = String(c.delay);
+  else if (el.classList.contains("u-mode")) el.value = c.mode;
+  el.classList.remove("in-invalid");
+  el.setAttribute("aria-invalid", "false");
+  ev.preventDefault();
+  ev.stopPropagation();
+}
+
+function onSlUnitClick(ev) {
+  const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+  if (!btn) return;
+  const tr = btn.closest("tr[data-unit]");
+  if (!tr) return;
+  const unit = Number(tr.dataset.unit);
+  const cfgs = slaveUnitsCfg();
+  const c = cfgs.find((x) => x.unit === unit);
+  if (!c) return;
+  if (btn.classList.contains("u-polls")) {
+    fillSlavePollUnitSelect(unit);
+    const det = $("detSlPoll");
+    if (det) det.open = true;
+    const sel = $("slPollUnit");
+    if (sel) sel.value = String(unit);
+    const nm = $("slPollName");
+    if (nm) { nm.focus(); if (nm.select) nm.select(); }
+    return;
+  }
+  if (btn.classList.contains("u-dup")) { duplicateSlaveUnit(c); return; }
+  if (btn.classList.contains("u-del")) {
+    const k = unitPolls(unit).length;
+    if (cfgs.length <= 1) { slUnitMsg(t("sl_units_need"), true); return; }
+    if (k === 0) { deleteSlaveUnit(c, 0); return; }
+    const cell = btn.closest("td.u-act");
+    if (!cell) return;
+    cell.innerHTML = `<span class="u-confirm">${esc(tfmt("sl_unit_del_confirm", { n: unit, k }))}</span>
+      <button type="button" class="mini danger u-del-yes">${esc(t("sl_unit_del_yes"))}</button>
+      <button type="button" class="mini u-del-no">${esc(t("sl_unit_del_no"))}</button>`;
+    const yes = cell.querySelector(".u-del-yes");
+    if (yes) yes.focus();
+    return;
+  }
+  if (btn.classList.contains("u-del-yes")) { deleteSlaveUnit(c, unitPolls(unit).length); return; }
+  if (btn.classList.contains("u-del-no")) { renderSlaveUnits(); return; }
+}
+
+function deleteSlaveUnit(c, k) {
+  const g = slaveCfg();
+  const cfgs = slaveUnitsCfg();
+  if (cfgs.length <= 1) { slUnitMsg(t("sl_units_need"), true); renderSlaveUnits(); return; }
+  const unit = c.unit;
+  g.unitsCfg = cfgs.filter((x) => x !== c);
+  const removed = SlaveUtils.removeUnitRefs(slavePollsCfg(), unit);
+  slaveUnitsCfg();
+  renderSlaveUnits(); renderSlavePolls(); fillSlaveUnitSelect(); fillSlavePollUnitSelect();
+  slaveReadAndFill();
+  slUnitMsg(tfmt("sl_unit_deleted", { n: unit, k: removed }), false);
+  renderSlaveDirty();
+}
+
+function duplicateSlaveUnit(c) {
+  const g = slaveCfg();
+  const cfgs = slaveUnitsCfg();
+  if (cfgs.length >= 64) { slUnitMsg(t("sl_too_many"), true); return; }
+  const used = cfgs.map((x) => x.unit);
+  let id = (c.unit + 1 <= 247 && !used.includes(c.unit + 1)) ? c.unit + 1 : nextFreeUnitSlot(new Set(used));
+  if (id == null) { slUnitMsg(t("sl_too_many"), true); return; }
+  const copy = { unit: id, size: c.size, delay: c.delay, mode: c.mode, ranges: [] };
+  if (c.mode === "exc") copy.exc = 2;
+  cfgs.push(copy);
+  const src = unitPolls(c.unit);
+  if (src.length) {
+    const clones = src.map((p) => {
+      const cp = JSON.parse(JSON.stringify(p));
+      cp.id = "slp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      cp.name = p.name + " " + t("sl_copy");
+      cp.unit = id;
+      return cp;
+    });
+    g.polls = slavePollsCfg().concat(clones);
+    g.pollsDeleted = false;
+  }
+  slaveUnitsCfg();
+  cfgs.sort((a, b) => a.unit - b.unit);
+  renderSlaveUnits(); renderSlavePolls(); fillSlaveUnitSelect(); fillSlavePollUnitSelect();
+  slaveReadAndFill();
+  slUnitMsg(tfmt("sl_unit_dup_done", { n: id }), false);
+  renderSlaveDirty();
+  const ntr = $("slUnitRows") && $("slUnitRows").querySelector(`tr[data-unit="${id}"] .u-id`);
+  if (ntr) ntr.focus();
+}
+
+/** Добавить устройство (первый свободный ID) по выбранному шаблону; размер
+    наследуется у последнего устройства; фокус — в ID новой строки. */
 function slaveUnitAdd() {
   const g = slaveCfg();
   const cfgs = slaveUnitsCfg();
-  if (cfgs.length >= 64) { footer(t("sl_too_many"), true); return; }
-  const used = new Set(cfgs.map((c) => c.unit));
-  let id = 1;
-  while (used.has(id) && id < 247) id += 1;
-  const sz = (typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
-    ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536;
-  g.unitsCfg.push({ unit: id, size: sz, delay: 0, mode: "ok", ranges: [] });
+  if (cfgs.length >= 64) { slUnitMsg(t("sl_too_many"), true); return; }
+  const id = SlaveUtils.nextFreeUnitId(cfgs.map((x) => x.unit));
+  if (id == null) { slUnitMsg(t("sl_too_many"), true); return; }
+  const tplKey = ($("slUnitTpl") && $("slUnitTpl").value) || "ok";
+  const tpl = SlaveUtils.unitTemplate(tplKey);
+  const last = cfgs[cfgs.length - 1];
+  const sz = last ? last.size : ((typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
+    ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536);
+  const c = { unit: id, size: sz, delay: tpl.delay || 0, mode: tpl.mode || "ok", ranges: [] };
+  if (c.mode === "exc") c.exc = 2;
+  cfgs.push(c);
+  if (slAutoPollOn()) makeUnitDefaultPoll(c);
+  cfgs.sort((a, b) => a.unit - b.unit);
   slaveUnitsCfg();
-  renderSlaveUnits();
-  renderSlavePolls();
-  fillSlaveUnitSelect();
-  if (SLV.running) footer(t("sl_need_restart"));
+  renderSlaveUnits(); renderSlavePolls(); fillSlaveUnitSelect(); fillSlavePollUnitSelect();
+  slaveReadAndFill();
+  slUnitMsg(tfmt("sl_unit_added", { n: cfgs.length }), false);
+  renderSlaveDirty();
+  const tr = $("slUnitRows") && $("slUnitRows").querySelector(`tr[data-unit="${id}"]`);
+  if (tr) {
+    try { tr.scrollIntoView({ block: "nearest" }); } catch { /* ignore */ }
+    const inp = tr.querySelector(".u-id");
+    if (inp) { inp.focus(); if (inp.select) inp.select(); }
+  }
+}
+
+/** Массовое добавление: «1-8, 10» в #slUnitRange с шаблоном и (опц.) опросом. */
+function slaveUnitsAddRange() {
+  const inp = $("slUnitRange");
+  if (!inp) return;
+  const rawTxt = String(inp.value || "");
+  const r = SlaveUtils.parseUnitSpec(rawTxt);
+  if (!r.ids.length) {
+    slUnitMsg(tfmt("sl_unit_range_bad", { text: rawTxt.trim() || "—" }), true);
+    if (inp.focus) inp.focus();
+    return;
+  }
+  const g = slaveCfg();
+  const cfgs = slaveUnitsCfg();
+  const used = new Set(cfgs.map((x) => x.unit));
+  const tplKey = ($("slUnitTpl") && $("slUnitTpl").value) || "ok";
+  const tpl = SlaveUtils.unitTemplate(tplKey);
+  const last = cfgs[cfgs.length - 1];
+  const sz = last ? last.size : ((typeof SlaveUtils !== "undefined" && SlaveUtils.clampAreaSize)
+    ? SlaveUtils.clampAreaSize(g.areaSize, 65536) : 65536);
+  const skipped = [];
+  let added = 0, limitHit = false;
+  for (const u of r.ids) {
+    if (used.has(u)) { skipped.push(u); continue; }
+    if (cfgs.length >= 64) { limitHit = true; break; }
+    const c = { unit: u, size: sz, delay: tpl.delay || 0, mode: tpl.mode || "ok", ranges: [] };
+    if (c.mode === "exc") c.exc = 2;
+    cfgs.push(c);
+    used.add(u);
+    added++;
+    if (slAutoPollOn()) makeUnitDefaultPoll(c);
+  }
+  cfgs.sort((a, b) => a.unit - b.unit);
+  slaveUnitsCfg();
+  renderSlaveUnits(); renderSlavePolls(); fillSlaveUnitSelect(); fillSlavePollUnitSelect();
+  slaveReadAndFill();
+  inp.value = "";
+  let m = tfmt("sl_unit_range_added", { n: added });
+  if (skipped.length) m += " · " + tfmt("sl_unit_range_busy", { ids: skipped.join(", ") });
+  if (limitHit) m += " · " + tfmt("sl_unit_range_limit", { n: 64 });
+  slUnitMsg(m, r.bad.length > 0 && added === 0);
+  if (added) renderSlaveDirty();
+  if (added && inp.focus) inp.focus();
 }
 
 /* ---- «Опросы слейв» (п. 8): диапазоны регистров на устройство ---------- */
@@ -3374,6 +3738,8 @@ function slaveSyncForm() {
   renderSlaveUnits();
   renderSlaveConns();
   renderSlavePolls();
+  fillSlavePollUnitSelect();
+  renderSlaveDirty();
 }
 
 /** Селект «какое устройство правим» — из запущенного банка. */
@@ -3416,6 +3782,7 @@ function renderSlaveStatus() {
   const b1 = $("slBtnStart"), b2 = $("slBtnStop");
   if (b1) b1.disabled = SLV.running;
   if (b2) b2.disabled = !SLV.running;
+  renderSlaveDirty();
 }
 
 async function slaveStart() {
@@ -3465,7 +3832,9 @@ async function slaveStart() {
     SLV.units = Array.isArray(st.units) && st.units.length ? st.units : args.units;
     SLV.editUnit = SLV.units.includes(Number(g.editUnit)) ? Number(g.editUnit) : SLV.units[0];
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
+    SLV.sig = slaveRunSig();
     fillSlaveUnitSelect();
+    fillSlavePollUnitSelect();
     for (const c of ($("slTables") ? $("slTables").children : [])) c._sig = null;
     renderSlaveStatus();
     footer(t("sl_started") + st.addr);
@@ -3482,7 +3851,7 @@ async function slaveStart() {
 async function slaveStop() {
   if (!hasTauri) { footer(t("sl_need_app"), true); return; }
   try { await invoke("slave_stop"); } catch { /* уже остановлен */ }
-  SLV.running = false; SLV.clients = 0; SLV.err = "";
+  SLV.running = false; SLV.clients = 0; SLV.err = ""; SLV.sig = null;
   renderSlaveStatus();
   footer(t("sl_stopped"));
 }
@@ -3503,8 +3872,10 @@ async function slaveTick() {
       fillSlaveUnitSelect();
     }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
-    // Автогенерация шлёт запись каждые 300 мс — только пока вкладка слейва видна.
-    if (SLV.running) { SLV.err = ""; if (vis) slaveGen(); }
+    // Автогенерация нужна всегда, пока симулятор запущен (демо-проект уходит на
+    // вкладку «Схема» — без неё значения замирали). При gen="none" slaveGen()
+    // выходит сразу и ничего не шлёт, так что скрытая вкладка ничего не стоит.
+    if (SLV.running) { SLV.err = ""; slaveGen(); }
     if (vis || document.querySelector('#floatLayer .card[data-poll^="slp"][data-floated="1"]')) { renderSlaveStatus(); await slaveReadAndFill(); }
   } catch { /* приложение закрывается */ }
   finally { SLV.busy = false; }
@@ -4453,16 +4824,16 @@ window.addEventListener("mouseup", () => {
    Шаги с условием adv() закрываются сами, как только пользователь сделал
    действие (добавил соединение/опрос/правило, запустил движок или slave);
    остальные — кнопками. Фон не блокируется: фоном можно работать. */
-const TUT = { i: 0, active: false, el: null, steps: [] };
+const TUT = { i: 0, active: false, el: null, steps: [], advBase: false, busy: false };
 
 function tutSteps() {
   return [
     { sel: null, t: t("t_welcome_t"), b: t("t_welcome_b"), demo: true },
-    { sel: "#detConn", t: t("t_conn_t"), b: t("t_conn_b"), adv: () => cfg.connections.length > 0 },
-    { sel: "#detPoll", t: t("t_poll_t"), b: t("t_poll_b"), adv: () => cfg.polls.length > 0 },
+    { sel: "#detConn", tab: "tables", t: t("t_conn_t"), b: t("t_conn_b"), adv: () => cfg.connections.length > 0 },
+    { sel: "#detPoll", tab: "tables", t: t("t_poll_t"), b: t("t_poll_b"), adv: () => cfg.polls.length > 0 },
     { sel: "#btnStart", t: t("t_start_t"), b: t("t_start_b"), adv: () => !!(snap && snap.running) },
     { sel: "#grid", tab: "tables", t: t("t_tables_t"), b: t("t_tables_b") },
-    { sel: "#ruleForm", t: t("t_rules_t"), b: t("t_rules_b"), adv: () => cfg.rules.length > 0 },
+    { sel: "#ruleForm", tab: "tables", t: t("t_rules_t"), b: t("t_rules_b"), adv: () => cfg.rules.length > 0 },
     { sel: "#viewSchema", tab: "schema", t: t("t_schema_t"), b: t("t_schema_b"), adv: () => (cfg.mimic || []).length > 0 },
     { sel: "#viewSlave", tab: "slave", t: t("t_slave_t"), b: t("t_slave_b"), adv: () => SLV.running },
     { sel: ".alarms", t: t("t_alarms_t"), b: t("t_alarms_b") },
@@ -4478,31 +4849,62 @@ function tourStart(i = 0) {
   tourShow();
 }
 
+/** Открыть все <details> вокруг цели шага и подкрутить к ней (цель может
+    лежать в свёрнутой секции — иначе вырез 0×0 и пользователь не видит, куда
+    нажимать). */
+function tourEnsureVisible(el) {
+  if (!el) return;
+  let p = el;
+  while (p) {
+    if (p.tagName === "DETAILS" && !p.open) p.open = true;
+    p = p.parentElement;
+  }
+  try { el.scrollIntoView({ block: "nearest" }); } catch { /* ignore */ }
+}
+
 function tourEnd(done) {
   TUT.active = false;
+  TUT.busy = false;
   $("tour").hidden = true;
+  const hole = $("tourHole"); if (hole) hole.style.display = "none";
+  const ov = $("tour"); if (ov) ov.classList.remove("tour-overlay--dim");
   if (done) { try { localStorage.setItem("mbscada.tourDone", "1"); } catch { /* ignore */ } }
+  const bt = $("btnTour"); if (bt && bt.focus) bt.focus();
 }
 
 function tourShow() {
   const s = TUT.steps[TUT.i];
+  if (!s) return;
   if (s.tab) switchTab(s.tab);
   TUT.el = s.sel ? document.querySelector(s.sel) : null;
+  tourEnsureVisible(TUT.el);
+  // Условие шага фиксируем на входе: авто-переход только на переходе false→true
+  // (раньше «Назад» из шага 9 сразу выбрасывало вперёд, а на готовом проекте
+  // тур сам пролетал шаги 2–8 за полторы секунды).
+  TUT.advBase = s.adv ? !!s.adv() : false;
   $("tourStep").textContent = tfmt("t_step_of", { n: TUT.i + 1, m: TUT.steps.length });
   $("tourTitle").textContent = s.t;
   $("tourText").textContent = s.b;
   $("tourPrev").disabled = TUT.i === 0;
   $("tourNext").textContent = s.final ? t("t_finish") : t("tour_next");
   $("tourDemo").hidden = !s.demo;
+  const al = $("tourAlready"); if (al) al.hidden = !TUT.advBase;
   tourPlace();
+  const nx = $("tourNext");
+  if (nx && nx.focus && document.activeElement !== nx) {
+    try { nx.focus({ preventScroll: true }); } catch { nx.focus(); }
+  }
 }
 
 function tourPlace() {
   if (!TUT.active) return;
-  const hole = $("tourHole"), card = $("tourCard");
+  const hole = $("tourHole"), card = $("tourCard"), overlay = $("tour");
   const r = TUT.el && TUT.el.getBoundingClientRect();
-  const vis = r && r.width > 0 && r.height > 0 &&
-    r.bottom > 40 && r.top < window.innerHeight - 40;
+  // Топбар и всё видимое в пределах окна — цель (раньше r.bottom > 40 отсекал
+  // кнопку «Старт» в верхней панели: шаг шёл без выреза).
+  const vis = !!(r && r.width > 0 && r.height > 0 &&
+    r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth);
+  if (overlay) overlay.classList.toggle("tour-overlay--dim", !vis);
   if (vis) {
     const pad = 6;
     hole.style.display = "block";
@@ -4516,17 +4918,18 @@ function tourPlace() {
     if (x + cw > window.innerWidth - 10) x = Math.max(10, r.left - cw - 16);
     if (x + cw > window.innerWidth - 10) x = Math.max(10, (window.innerWidth - cw) / 2);
     if (y + ch > window.innerHeight - 10) y = Math.max(10, window.innerHeight - ch - 12);
-    if (y < 52) y = 52;
+    if (y < 10) y = 10;
     card.style.left = x + "px";
     card.style.top = y + "px";
   } else {
     hole.style.display = "none";
     card.style.left = Math.max(10, (window.innerWidth - 340) / 2) + "px";
-    card.style.top = "30vh";
+    card.style.top = "24vh";
   }
 }
 
 function tourNext() {
+  if (TUT.busy) return;
   if (TUT.i >= TUT.steps.length - 1) { tourEnd(true); return; }
   TUT.i++;
   tourShow();
@@ -4536,12 +4939,21 @@ function tourPrev() {
   if (TUT.i > 0) { TUT.i--; tourShow(); }
 }
 
-// Тик из refresh(): перепозиционировать рамку и проверить условие шага.
+// Тик из refresh(): перепозиционировать рамку и авто-пройти шаг только когда
+// условие шага было ложно при входе и стало истинно (действие пользователя).
 function tourTick() {
-  if (!TUT.active) return;
+  if (!TUT.active || TUT.busy) return;
   tourPlace();
   const s = TUT.steps[TUT.i];
-  if (s && s.adv && s.adv()) tourNext();
+  if (s && s.adv && !TUT.advBase && s.adv()) tourNext();
+}
+
+/** Демо-проект собран: если тур открыт — показать финальный шаг (один раз). */
+function tourAfterDemo() {
+  if (!TUT.active) return;
+  TUT.busy = false;
+  const last = TUT.steps.length - 1;
+  if (TUT.i < last) { TUT.i = last; tourShow(); }
 }
 
 function tourWire() {
@@ -4553,7 +4965,7 @@ function tourWire() {
   const bl = $("btnUpdLater");
   if (bl) bl.onclick = () => { const b = $("updbanner"); if (b) b.hidden = true; };
   const td = $("tourDemo");
-  if (td) td.onclick = () => demoProject();
+  if (td) td.onclick = () => demoProject({ fromTour: true });
   const tn = $("tourNext");
   if (tn) tn.onclick = tourNext;
   const tp = $("tourPrev");
@@ -4561,6 +4973,7 @@ function tourWire() {
   const ts = $("tourSkip");
   if (ts) ts.onclick = () => tourEnd(true);
   window.addEventListener("resize", tourPlace);
+  window.addEventListener("mbscada:demo-done", tourAfterDemo);
 }
 
 function switchTab(v) {
@@ -4568,80 +4981,77 @@ function switchTab(v) {
   if (tab) tab.click();
 }
 
-/* Демо-проект: приложение поднимает собственный slave-симулятор (TCP 10502,
-   синус) и опрашивает его само — живые таблицы, правила с текстом веток,
-   вычисляемый тэг и обжитая SCADA-схема без единого провода. */
-async function demoProject() {
+const DEMO = { busy: false };
+
+/** Есть ли в проекте что терять (демо заменяет всё целиком). */
+function projectDirty() {
+  return !!(cfg.connections.length || cfg.polls.length || (cfg.rules || []).length ||
+    (cfg.computed || []).length || (cfg.mimic || []).length);
+}
+
+/* Демо-проект (v1.26): спецификация — DemoSpec (demo-spec.js), один источник
+   правды для мастера, правил, вычисляемого тэга, схемы и slave-симулятора.
+   Мастер читает holding 0×8; slave отвечает диапазоном 0×8 RW (check_area в
+   mb-sim требует, чтобы запрос целиком лёг в один диапазон, иначе exception
+   02 на весь опрос); генератор синуса пишет 0..6, а SP (адрес 7) свободен под
+   слайдер. Порядок: заглушить старое → заменить проект целиком → поднять
+   slave → старт опроса → схема. Туром демо не управляет: по завершении шлём
+   событие mbscada:demo-done, тур сам переходит на финальный шаг. */
+async function demoProject(opts) {
+  const fromTour = !!(opts && opts.fromTour);
   if (!hasTauri) { footer(t("no_tauri"), true); return; }
-  if (cfg.connections.length || cfg.polls.length || (cfg.mimic || []).length) {
-    if (!window.confirm(t("demo_confirm"))) return;
+  if (DEMO.busy) return;
+  if (typeof DemoSpec === "undefined") { footer("DemoSpec не загружен", true); return; }
+  if (projectDirty() && !window.confirm(t("demo_confirm"))) return;
+  DEMO.busy = true;
+  const td = $("tourDemo"), ed = $("btnEmptyDemo");
+  if (td) td.disabled = true;
+  if (ed) ed.disabled = true;
+  if (fromTour) TUT.busy = true;
+  let ok = false;
+  try {
+    const D = DemoSpec.build(t);
+    // 1) Останавливаем прежний движок и slave до замены конфигурации.
+    try { await invoke("stop"); } catch { /* движок мог не работать */ }
+    await slaveStop();
+    // 2) Проект заменяется целиком: без хвостов прошлого проекта.
+    cfg.connections = D.connections;
+    cfg.polls = D.polls;
+    cfg.rules = D.rules;
+    cfg.computed = D.computed;
+    cfg.mimic = D.mimic;
+    cfg.dispMode = {}; cfg.rowDisp = {}; cfg.rowStyles = {}; cfg.bitNames = {};
+    cfg.slave = D.slave;
+    cfg.slaveRowDisp = {};
+    try {
+      if (typeof FLOATS !== "undefined" && FLOATS) {
+        for (const k of Object.keys(FLOATS)) delete FLOATS[k];
+      }
+    } catch { /* ignore */ }
+    snap = null;
+    GRID.sig = null; SC.sig = null;
+    slaveSyncForm();
+    render();
+    await apply();
+    await slaveStart();
+    if (!SLV.running) {
+      footer(t("sl_start_fail") + (SLV.err ? ": " + SLV.err : ""), true);
+      return;
+    }
+    await startPolling();
+    switchTab("schema");
+    await refresh();
+    footer(t("demo_done"));
+    ok = true;
+  } catch (e) {
+    footer(t("err_prefix") + e, true);
+  } finally {
+    DEMO.busy = false;
+    if (td) td.disabled = false;
+    if (ed) ed.disabled = false;
+    if (fromTour) TUT.busy = false;
   }
-  const L = window.LANG === "en" ? "en" : "ru";
-  // Slave: TCP 10502, holding 0..15, синус 0..90 — правила срабатывают сами.
-  const g = slaveCfg();
-  Object.assign(g, {
-    mode: "tcp", rtu: false, port: 10502, unit: 1, area: "holding",
-    addr: 0, qty: 16, fmt: "u16", gen: "sine", genAmp: 45, genBase: 45, genPeriod: 14,
-  });
-  g.serial = { port: "", baud: 9600, parity: "E", data: 8, stop: 1 };
-  slaveSyncForm();
-  cfg.connections = [{
-    id: "cdemo", name: "Loopback", kind: "tcp", host: "127.0.0.1", port: 10502,
-    serial: { port: "", baud: 9600, data_bits: 8, parity: "N", stop_bits: 1 },
-    timeout_ms: 800, slave: 1,
-  }];
-  const labels = L === "en"
-    ? { "0": "T1 reactor", "2": "T2 jacket", "4": "P1 line", "6": "F1 flow",
-        "8": "Valve", "10": "LVL tank", "12": "T3 stack", "20": "SP setpoint" }
-    : { "0": "T1 реактор", "2": "T2 рубашка", "4": "P1 линия", "6": "F1 расход",
-        "8": "Клапан", "10": "LVL бак", "12": "T3 труба", "20": "SP уставка" };
-  cfg.polls = [{
-    id: 1, name: L === "en" ? "Reactor" : "Реактор", conn_id: "cdemo", slave: 0,
-    func: 3, start: 0, raw_start: 0, qty: 24, scan_ms: 300, fmt: "u16",
-    mult: 1, div: 1, offset: 0, unit: "", base_one: false, notation: "raw",
-    enabled: true, labels, alarms: {},
-  }];
-  const R = (en, ru) => (L === "en" ? en : ru);
-  cfg.rules = [
-    { id: 1, name: "overheat", poll: 1, offset: 0, cond: { kind: "ge", v: 75 },
-      fg: "#ffffff", bg: "#ef4444", blink: true, severity: "critical",
-      message: R("T1 overheat", "Перегрев T1"), text: R("OVERHEAT", "ПЕРЕГРЕВ") },
-    { id: 2, name: "warm", poll: 1, offset: 0, cond: { kind: "ge", v: 62 },
-      fg: "#1c1917", bg: "#f59e0b", blink: false, severity: "warning",
-      message: R("T1 warm", "T1 горячо"), text: R("WARM", "ГОРЯЧО") },
-    { id: 3, name: "cold", poll: 1, offset: 0, cond: { kind: "lt", v: 15 },
-      fg: "#eff6ff", bg: "#3b82f6", blink: false, severity: "info",
-      message: R("T1 cold", "T1 холодно"), text: R("COLD", "ХОЛОД") },
-    { id: 4, name: "valve-open", poll: 1, offset: 4, cond: { kind: "bit", n: 0, set: true },
-      fg: "#f0fdf4", bg: "#16a34a", blink: false, severity: null,
-      message: R("valve open", "клапан открыт"), text: R("OPEN", "ОТКРЫТ") },
-    { id: 5, name: "valve-closed", poll: 1, offset: 4, cond: { kind: "always" },
-      fg: "#e2e8f0", bg: "#475569", blink: false, severity: null,
-      message: R("valve closed", "клапан закрыт"), text: R("CLOSED", "ЗАКРЫТ") },
-    { id: 6, name: "lvl-band", poll: 1, offset: 5, cond: { kind: "outside_range", lo: 20, hi: 70 },
-      fg: "#1c1917", bg: "#f59e0b", blink: false, severity: "warning",
-      message: R("level out of band", "уровень вне нормы"), text: null },
-  ];
-  cfg.computed = [{ name: "ΔT", expr: `{${labels["2"]}} - {${labels["0"]}}`, unit: "°C", decimals: 1 }];
-  // Адрес 20 — вне зоны генератора: записи слайдера не затираются.
-  cfg.mimic = [
-    { id: 1, type: "gauge", x: 16, y: 12, poll: 1, addr: 0, label: labels["0"], min: 0, max: 100, unit: "°C" },
-    { id: 2, type: "trend", x: 216, y: 12, poll: 1, addr: 0, label: labels["0"] },
-    { id: 3, type: "lamp", x: 452, y: 24, poll: 1, addr: 4, label: labels["8"] },
-    { id: 4, type: "state", x: 16, y: 190, poll: 1, addr: 4, label: labels["8"] },
-    { id: 5, type: "bar", x: 168, y: 196, poll: 1, addr: 1, label: labels["2"], min: 0, max: 100 },
-    { id: 6, type: "value", x: 366, y: 196, calc: "ΔT", label: "ΔT" },
-    { id: 7, type: "slider", x: 452, y: 112, poll: 1, addr: 20, label: labels["20"], min: 0, max: 200, step: 1 },
-  ];
-  GRID.sig = null;
-  SC.sig = null;
-  await apply();
-  await slaveStop();
-  await slaveStart();
-  await startPolling();
-  switchTab("schema");
-  footer(t("demo_done"));
-  if (TUT.active && TUT.steps.length) { TUT.i = TUT.steps.length - 1; tourShow(); }
+  if (ok) window.dispatchEvent(new CustomEvent("mbscada:demo-done", { detail: { fromTour } }));
 }
 
 boot();
@@ -5115,6 +5525,7 @@ function kbEsc() {
   const wm = $("wmodal"); if (wm && !wm.hidden) { const c = $("wmodalCancel"); if (c) c.click(); return true; }
   const tm = $("trendModal"); if (tm && !tm.hidden) { trendClose(); return true; }
   const vm = $("modal"); if (vm && !vm.hidden) { const c = $("modalCancel"); if (c) c.click(); return true; }
+  if (TUT.active) { tourEnd(false); return true; }
   return false;
 }
 
@@ -5215,6 +5626,10 @@ function kbGlobal(ev) {
   }
   if (ev.key === "F1" || (ev.key === "?" && !inField)) { ev.preventDefault(); helpOpen(); return; }
   if (ev.key === "F5") { ev.preventDefault(); kbToggleEngine(); return; }
+  if (TUT.active && !inField) {
+    if (ev.key === "ArrowRight") { ev.preventDefault(); tourNext(); return; }
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); tourPrev(); return; }
+  }
   if (inField) return; // в полях — своё поведение (стрелки/Backspace)
   const tabEl = document.querySelector(".tab.active");
   const view = tabEl ? tabEl.dataset.view : "tables";

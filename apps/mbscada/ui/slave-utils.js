@@ -66,11 +66,92 @@ function autoFg(bgHex) {
   return lum > 150 ? "#0f172a" : "#ffffff";
 }
 
-// Браузер: main.js работает через window.SlaveUtils (classic script, без модулей).
-if (typeof window !== "undefined") {
-  window.SlaveUtils = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort, autoFg };
+/// Разбор «диапазона ID» для массового добавления: "1-8, 10 12-14".
+/// Возвращает { ids: уникальные по возрастанию, bad: нераспознанные токены }.
+function parseUnitSpec(text) {
+  const ids = new Set();
+  const bad = [];
+  const raw = String(text == null ? "" : text).trim();
+  if (!raw) return { ids: [], bad: [] };
+  for (const tok of raw.split(/[,;\s]+/).filter(Boolean)) {
+    let m;
+    if ((m = /^(\d+)$/.exec(tok))) {
+      const n = Number(m[1]);
+      if (n >= 0 && n <= 247) ids.add(n); else bad.push(tok);
+    } else if ((m = /^(\d+)[-–—](\d+)$/.exec(tok))) {
+      const a = Number(m[1]), b = Number(m[2]);
+      if (a <= b && b <= 247) { for (let i = a; i <= b; i++) ids.add(i); }
+      else bad.push(tok);
+    } else {
+      bad.push(tok);
+    }
+  }
+  return { ids: [...ids].sort((x, y) => x - y), bad };
 }
 
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = { MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort, autoFg };
+/// Первый свободный Slave ID из 1..247 (null — свободных нет).
+function nextFreeUnitId(used) {
+  const s = new Set((used || []).map(Number));
+  for (let i = 1; i <= 247; i++) if (!s.has(i)) return i;
+  return null;
 }
+
+/// Шаблоны «Ошибок» для нового устройства / быстрого выбора.
+const UNIT_TEMPLATES = {
+  ok: { mode: "ok", delay: 0 },
+  silent: { mode: "silent", delay: 0 },
+  exc: { mode: "exc", delay: 0, exc: 2 },
+  slow: { mode: "ok", delay: 500 },
+};
+function unitTemplate(key) {
+  return Object.assign({ mode: "ok", delay: 0 }, UNIT_TEMPLATES[key] || UNIT_TEMPLATES.ok);
+}
+
+/// Валидация поля строки «Устройства на шине» без молчаливого clamp.
+/// field: "unit" | "size" | "delay"; units — список устройств; self — редактируемое.
+function validateUnitField(field, raw, units, self) {
+  const txt = String(raw == null ? "" : raw).trim();
+  const n = Number(txt);
+  if (txt === "" || !Number.isFinite(n) || !Number.isInteger(n)) return { ok: false, code: "nan" };
+  if (field === "unit") {
+    if (n < 0 || n > 247) return { ok: false, code: "range", lo: 0, hi: 247 };
+    const dup = (units || []).find((u) => u !== self && Number(u.unit) === n);
+    if (dup) return { ok: false, code: "dup", n };
+    return { ok: true, value: n };
+  }
+  if (field === "size") {
+    if (n < 1 || n > 65536) return { ok: false, code: "range", lo: 1, hi: 65536 };
+    return { ok: true, value: n };
+  }
+  if (field === "delay") {
+    if (n < 0 || n > 60000) return { ok: false, code: "range", lo: 0, hi: 60000 };
+    return { ok: true, value: n };
+  }
+  return { ok: false, code: "field" };
+}
+
+/// Перенести опросы при переименовании устройства (from → to); вернуть число перенесённых.
+function renameUnitRefs(polls, from, to) {
+  let n = 0;
+  for (const p of polls || []) if (Number(p.unit) === Number(from)) { p.unit = Number(to); n++; }
+  return n;
+}
+
+/// Удалить опросы устройства; вернуть число удалённых.
+function removeUnitRefs(polls, unit) {
+  const arr = polls || [];
+  let w = 0;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (Number(arr[i].unit) === Number(unit)) { arr.splice(i, 1); w++; }
+  }
+  return w;
+}
+
+const API = {
+  MAX_SLAVE_UNITS, parseSlaveUnits, clampAreaSize, logPass, uniqueLogValues, pickSerialPort, autoFg,
+  parseUnitSpec, nextFreeUnitId, UNIT_TEMPLATES, unitTemplate, validateUnitField, renameUnitRefs, removeUnitRefs,
+};
+
+// Браузер: main.js работает через window.SlaveUtils (classic script, без модулей).
+if (typeof window !== "undefined") window.SlaveUtils = API;
+if (typeof module !== "undefined" && module.exports) module.exports = API;
