@@ -14,7 +14,7 @@ use crate::Sim;
 use mb_proto::{mbap, rtu};
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -83,6 +83,7 @@ fn accept_loop(
                         }
                     }
                     let _ = s.set_nonblocking(true);
+                    let _ = s.set_nodelay(true);
                     clients.fetch_add(1, Ordering::Relaxed);
                     let guard = ClientGuard(Arc::clone(&clients));
                     let stop2 = Arc::clone(&stop);
@@ -148,6 +149,11 @@ fn serve_conn(
     rtu_mode: bool,
     stop: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
+    // Блокирующий сокет + короткий read-timeout вместо nonblocking + sleep(20ms):
+    // раньше каждый запрос мог ждать лишние 20 мс (аудит v1.24, RTT 11–19 мс).
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.set_nodelay(true);
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 2048];
     loop {
@@ -157,9 +163,11 @@ fn serve_conn(
         match stream.read(&mut tmp) {
             Ok(0) => return Ok(()), // peer closed
             Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-                continue;
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue; // таймаут — только проверить stop
             }
             Err(_) => return Ok(()),
         }
@@ -1026,15 +1034,24 @@ pub struct SimLogEntry {
     /// Фактические байты кадра в hex (п. 7: сырой монитор — только байты).
     /// Пусто — системная строка без кадра (молчание, мусор линии).
     pub hex: String,
+    /// Монотонный номер записи — инкрементальный сырой монитор (аудит v1.24).
+    pub seq: u64,
 }
+
+static NEXT_SIM_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Байты кадра в hex-строке «11 03 00 02 00 0B 85 C2».
 pub fn hex_of(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut s = String::with_capacity(bytes.len() * 3);
-    for b in bytes {
-        s.push_str(&format!("{b:02X} "));
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0F) as usize] as char);
     }
-    s.trim_end().to_string()
+    s
 }
 
 /// Кольцевой буфер raw-монитора (общий между сервером и UI-командой).
@@ -1077,6 +1094,7 @@ fn log_push_hex(
                 ok,
                 text,
                 hex: hex.to_string(),
+                seq: NEXT_SIM_SEQ.fetch_add(1, Ordering::Relaxed),
             });
             while g.len() > 500 {
                 g.pop_back();
@@ -1216,6 +1234,7 @@ fn accept_loop_bank(
                         }
                     }
                     let _ = s.set_nonblocking(true);
+                    let _ = s.set_nodelay(true);
                     clients.fetch_add(1, Ordering::Relaxed);
                     let guard = ClientGuard(Arc::clone(&clients));
                     let stop2 = Arc::clone(&stop);
@@ -1242,6 +1261,11 @@ fn serve_conn_bank(
     stop: Arc<AtomicBool>,
     log: Option<SimLog>,
 ) -> std::io::Result<()> {
+    // Блокирующий сокет + короткий read-timeout (аудит v1.24: было
+    // nonblocking + sleep(20ms) — до 20 мс лишних на каждый запрос).
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.set_nodelay(true);
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 2048];
     loop {
@@ -1251,9 +1275,11 @@ fn serve_conn_bank(
         match stream.read(&mut tmp) {
             Ok(0) => return Ok(()),
             Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-                continue;
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue; // таймаут — только проверить stop
             }
             Err(_) => return Ok(()),
         }

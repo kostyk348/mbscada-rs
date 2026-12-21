@@ -762,16 +762,17 @@ fn list_serial_ports() -> Vec<PortInfo> {
 #[derive(Default)]
 struct MonHist {
     ring: std::collections::VecDeque<RawMonDto>,
-    seen: std::collections::HashSet<String>,
+    /// Курсоры инкрементального сбора (seq): кадры мастера, ошибки журнала, slave-лог.
+    raw_cur: u64,
+    log_cur: u64,
+    sim_cur: u64,
     /// Время последней «очистки» (unix ms): записи не новее неё не показываем.
     cleared_at: u64,
 }
 
 const MON_MAX: usize = 4000;
-
-fn mon_key(d: &RawMonDto) -> String {
-    format!("{}|{}|{}|{:?}|{:?}|{}", d.src, d.ts_ms, d.dir, d.func, d.unit, d.text)
-}
+/// Сколько записей сырого монитора отдаём в UI за вызов (он показывает ≤300).
+const MON_RETURN: usize = 1000;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -780,41 +781,42 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Слить свежие записи журналов (мастер + slave) в накопительную историю.
+/// Слить свежие записи журналов (мастер + slave) в накопительную историю —
+/// только новое (курсоры по монотонному seq), без повторного снапшота движка
+/// и без строковых ключей/HashSet на каждый тик (аудит горячих путей v1.24).
 fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
+    let (raw_cur, log_cur, sim_cur) = match state.mon.lock() {
+        Ok(h) => (h.raw_cur, h.log_cur, h.sim_cur),
+        Err(_) => return,
+    };
     let mut fresh: Vec<RawMonDto> = Vec::new();
+    let mut new_raw = raw_cur;
+    let mut new_log = log_cur;
     {
         let g = state.engine.lock().unwrap();
         if let Some(e) = g.as_ref() {
-            let snap = e.snapshot();
-            let now = snap.ts_ms.min(u64::MAX as u128) as u64;
-            // Сырой монитор (п. 7): фактические байты кадров на проводе —
-            // запросы, ответы, exception-ответы, эхо; «N значений, 1.2 мс» и
-            // прочие информационные строки сюда больше не попадают.
-            for f in e.raw_frames().iter().take(500) {
+            let (frames, next) = e.raw_since(raw_cur);
+            new_raw = next;
+            for f in frames {
                 fresh.push(RawMonDto {
                     src: "master".into(),
                     ts_ms: f.ts_ms,
-                    dir: f.dir.clone(),
+                    dir: f.dir,
                     func: f.func,
                     unit: f.unit,
                     addr: None,
                     ok: true,
                     text: f.hex.clone(),
-                    hex: f.hex.clone(),
+                    hex: f.hex,
                 });
             }
-            for c in snap.log.iter().take(500) {
-                // Ошибки связи (таймаут, ввод-вывод) остаются строками —
-                // байтов у них нет, а видеть их в отладке нужно.
-                if c.ok {
-                    continue;
-                }
-                let ts = if c.ts_ms > 0 { c.ts_ms } else { now };
+            let (errs, next) = e.log_errors_since(log_cur);
+            new_log = next;
+            for c in errs {
                 fresh.push(RawMonDto {
                     src: "master".into(),
-                    ts_ms: ts,
-                    dir: c.dir.clone(),
+                    ts_ms: if c.ts_ms > 0 { c.ts_ms } else { now_ms() },
+                    dir: c.dir,
                     func: c.func,
                     unit: c.unit,
                     addr: addr_from_text(&c.text),
@@ -825,12 +827,19 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
             }
         }
     }
+    let mut new_sim = sim_cur;
     {
         let g = slave.run.lock().map_err(|_| "lock".to_string()).ok();
         if let Some(run) = g.as_deref().and_then(|g| g.as_ref()) {
             if let Some(log) = run.log.as_ref() {
                 if let Ok(buf) = log.lock() {
-                    for e in buf.iter().take(500) {
+                    for e in buf.iter() {
+                        if e.seq <= sim_cur {
+                            continue;
+                        }
+                        if e.seq > new_sim {
+                            new_sim = e.seq;
+                        }
                         fresh.push(RawMonDto {
                             src: "slave".into(),
                             ts_ms: e.ts_ms,
@@ -847,20 +856,25 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
             }
         }
     }
-    let mut h = state.mon.lock().unwrap();
+    let mut h = match state.mon.lock() {
+        Ok(h) => h,
+        Err(_) => return,
+    };
+    h.raw_cur = h.raw_cur.max(new_raw);
+    h.log_cur = h.log_cur.max(new_log);
+    h.sim_cur = h.sim_cur.max(new_sim);
+    if fresh.is_empty() {
+        return;
+    }
     fresh.sort_by(|a, b| a.ts_ms.cmp(&b.ts_ms));
     for d in fresh {
         if d.ts_ms <= h.cleared_at {
             continue;
         }
-        if h.seen.insert(mon_key(&d)) {
-            h.ring.push_front(d);
-        }
+        h.ring.push_front(d);
     }
     while h.ring.len() > MON_MAX {
-        if let Some(old) = h.ring.pop_back() {
-            h.seen.remove(&mon_key(&old));
-        }
+        h.ring.pop_back();
     }
 }
 
@@ -870,7 +884,7 @@ fn mon_collect(state: &State<AppState>, slave: &State<SlaveState>) {
 fn raw_monitor(state: State<AppState>, slave: State<SlaveState>) -> Vec<RawMonDto> {
     mon_collect(&state, &slave);
     let h = state.mon.lock().unwrap();
-    h.ring.iter().cloned().collect()
+    h.ring.iter().take(MON_RETURN).cloned().collect()
 }
 
 /// Очистить историю сырого монитора (кнопка «очистить»).
@@ -878,7 +892,6 @@ fn raw_monitor(state: State<AppState>, slave: State<SlaveState>) -> Vec<RawMonDt
 fn mon_clear(state: State<AppState>) {
     if let Ok(mut h) = state.mon.lock() {
         h.ring.clear();
-        h.seen.clear();
         h.cleared_at = now_ms();
     }
 }

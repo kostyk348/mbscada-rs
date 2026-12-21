@@ -13,7 +13,7 @@ use mb_proto::{decode_response, Request, Response};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -175,7 +175,12 @@ pub struct CommEntry {
     /// сортировки в «сыром мониторе» (отзыв v1.13: время старых записей «плыло»).
     #[serde(default)]
     pub ts_ms: u64,
+    /// Монотонный номер записи для инкрементального сырого монитора (аудит v1.24).
+    #[serde(skip)]
+    pub seq: u64,
 }
+
+static NEXT_COMM_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
@@ -222,7 +227,8 @@ enum Command {
 struct Inner {
     connections: HashMap<String, Connection>,
     polls: Vec<Poll>,
-    rules: Vec<Rule>,
+    /// Arc: conn_loop клонирует дёшево и считает строки вне inner-lock (аудит v1.24).
+    rules: Arc<Vec<Rule>>,
     rows: HashMap<u32, Vec<RowView>>,
     stats: HashMap<String, ConnStats>,
     poll_ms: HashMap<u32, f64>,
@@ -235,8 +241,6 @@ struct Inner {
     computed: Vec<(ComputedTag, Result<Expr, String>)>,
     /// Append-only event log file (None = disabled).
     log_file: Option<std::fs::File>,
-    /// Состояние гистерезиса/выдержки аварий на каждую строку (poll, addr).
-    alarm_gates: HashMap<(u32, u16), crate::alarm::AlarmGate>,
     /// Архив трендов (None = выключен). Своя Mutex: запись точки не должна
     /// ждать снапшота UI и наоборот.
     archive: Option<Arc<Mutex<crate::archive::Archive>>>,
@@ -364,7 +368,7 @@ impl Engine {
         let inner = Arc::new(Mutex::new(Inner {
             connections: conn_map,
             polls: cfg.polls,
-            rules: cfg.rules,
+            rules: Arc::new(cfg.rules),
             rows: HashMap::new(),
             stats,
             poll_ms: HashMap::new(),
@@ -374,7 +378,6 @@ impl Engine {
             running: true,
             computed,
             log_file,
-            alarm_gates: HashMap::new(),
             archive,
             mqtt,
             mqtt_last: HashMap::new(),
@@ -430,14 +433,14 @@ impl Engine {
 
     pub fn set_rules(&self, rules: Vec<Rule>) {
         if let Ok(mut g) = self.inner.lock() {
-            g.rules = rules;
+            g.rules = Arc::new(rules);
         }
     }
 
     pub fn rules(&self) -> Vec<Rule> {
         self.inner
             .lock()
-            .map(|g| g.rules.clone())
+            .map(|g| g.rules.as_ref().clone())
             .unwrap_or_default()
     }
 
@@ -610,6 +613,39 @@ impl Engine {
             }
             None => Vec::new(),
         }
+    }
+
+    /// Сырые кадры с номером больше `after` (старые → новые) и последний seq —
+    /// инкрементальный сырой монитор без клонирования всего кольца (аудит v1.24).
+    pub fn raw_since(&self, after: u64) -> (Vec<crate::transport::RawFrame>, u64) {
+        let Ok(g) = self.inner.lock() else {
+            return (Vec::new(), after);
+        };
+        let Ok(q) = g.raw_log.lock() else {
+            return (Vec::new(), after);
+        };
+        let mut out: Vec<crate::transport::RawFrame> =
+            q.iter().filter(|f| f.seq > after).cloned().collect();
+        out.reverse(); // push_front = новые впереди; монитору — по времени
+        let next = out.last().map(|f| f.seq).unwrap_or(after);
+        (out, next)
+    }
+
+    /// Ошибочные записи журнала (ok = false) с номером больше `after` (старые →
+    /// новые) и последний seq журнала — для сырого монитора (аудит v1.24).
+    pub fn log_errors_since(&self, after: u64) -> (Vec<CommEntry>, u64) {
+        let Ok(g) = self.inner.lock() else {
+            return (Vec::new(), after);
+        };
+        let mut out: Vec<CommEntry> = g
+            .log
+            .iter()
+            .filter(|e| e.seq > after && !e.ok)
+            .cloned()
+            .collect();
+        out.reverse();
+        let next = g.log.front().map(|e| e.seq).unwrap_or(after).max(after);
+        (out, next)
     }
 
     /// Значение одной строки (poll + addr) без клонирования всего снапшота.
@@ -1134,6 +1170,7 @@ fn push_log_f(
             func,
             unit,
             ts_ms: now_ms() as u64,
+            seq: NEXT_COMM_SEQ.fetch_add(1, Ordering::Relaxed),
         });
         while g.log.len() > 500 {
             g.log.pop_back();
@@ -1177,6 +1214,39 @@ fn conn_loop(
     let archive = inner.lock().ok().and_then(|g| g.archive.clone());
     // MQTT-публикатор тоже снимаем один раз: сеть не под inner-локом.
     let mqtt = inner.lock().ok().and_then(|g| g.mqtt.clone());
+    // Конфигурация соединения и список опросов неизменны на весь цикл (правка
+    // конфига = перезапуск движка). Раньше глубокий клон Poll-ов делался каждые
+    // 3–15 мс (аудит горячих путей v1.24).
+    let (conn, polls) = {
+        let g = match inner.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        (
+            g.connections.get(&conn_id).cloned(),
+            g.polls
+                .iter()
+                .filter(|p| p.conn_id == conn_id && p.enabled && func_is_read(p.func))
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    };
+    let conn = match conn {
+        Some(c) => c,
+        None => return,
+    };
+    // Effective slave: a poll with slave = 0 inherits the connection's
+    // default slave address ("slave ID" set on the connection itself).
+    let polls: Vec<Poll> = polls
+        .into_iter()
+        .map(|mut p| {
+            p.slave = eff_slave(p.slave, Some(&conn));
+            p
+        })
+        .collect();
+    // Гистерезис/выдержка аварий — локально потоку соединения (опрос живёт ровно
+    // на одном conn_loop), чтобы считать строки вне inner-lock.
+    let mut gates: HashMap<(u32, u16), crate::alarm::AlarmGate> = HashMap::new();
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -1194,40 +1264,13 @@ fn conn_loop(
             pending.drain(..dropped);
             push_log(
                 &inner,
-                &polls_conn_name(&inner, &conn_id),
+                &conn.name,
                 "ERR",
                 format!("очередь записи переполнена: {dropped} старых команд отброшено"),
                 false,
             );
         }
 
-        let (conn, polls) = {
-            let g = match inner.lock() {
-                Ok(g) => g,
-                Err(_) => return,
-            };
-            (
-                g.connections.get(&conn_id).cloned(),
-                g.polls
-                    .iter()
-                    .filter(|p| p.conn_id == conn_id && p.enabled && func_is_read(p.func))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let conn = match conn {
-            Some(c) => c,
-            None => break,
-        };
-        // Effective slave: a poll with slave = 0 inherits the connection's
-        // default slave address ("slave ID" set on the connection itself).
-        let polls: Vec<Poll> = polls
-            .into_iter()
-            .map(|mut p| {
-                p.slave = eff_slave(p.slave, Some(&conn));
-                p
-            })
-            .collect();
         if polls.is_empty() && pending.is_empty() {
             thread::sleep(Duration::from_millis(300));
             continue;
@@ -1302,7 +1345,7 @@ fn conn_loop(
             did = true;
             push_log_f(
                 &inner,
-                &polls_conn_name(&inner, &conn_id),
+                &conn.name,
                 "TX",
                 format!(
                     "{}: FC{} addr {} qty {} → unit {}",
@@ -1326,11 +1369,14 @@ fn conn_loop(
             match attempt {
                 Ok(regs) => {
                     let dt = t0.elapsed().as_secs_f64() * 1000.0;
-                    let rows = {
-                        let mut g = inner.lock().unwrap();
-                        let lv = alarm_levels(poll, &regs, &mut g.alarm_gates);
-                        build_rows(poll, &regs, &g.rules, "good", &lv)
+                    // Считаем строки вне inner-lock: decode/правила/формат не
+                    // должны блокировать снапшоты других соединений и UI (аудит v1.24).
+                    let rules = match inner.lock() {
+                        Ok(g) => g.rules.clone(),
+                        Err(_) => break,
                     };
+                    let lv = alarm_levels(poll, &regs, &mut gates);
+                    let rows = build_rows(poll, &regs, rules.as_slice(), "good", &lv);
                     let n = rows.len();
                     let ts = now_ms();
                     // Тренд: скалированные значения по адресам строк.
@@ -1389,7 +1435,7 @@ fn conn_loop(
                     backoff.reset();
                     push_log_f(
                         &inner,
-                        &polls_conn_name(&inner, &conn_id),
+                        &conn.name,
                         "RX",
                         format!("{}: {} значений, {:.1} мс", poll.name, n, dt),
                         true,
@@ -1409,23 +1455,18 @@ fn conn_loop(
                         s.last_error = msg.clone();
                     });
                     if let Ok(mut g) = inner.lock() {
-                        let bad = g
-                            .rows
-                            .get(&poll.id)
-                            .cloned()
-                            .map(|mut r| {
-                                for row in &mut r {
+                        if let Some(rows) = g.rows.get_mut(&poll.id) {
+                            for row in rows.iter_mut() {
+                                if row.quality != "bad" {
                                     row.quality = "bad".into();
                                 }
-                                r
-                            })
-                            .unwrap_or_default();
-                        g.rows.insert(poll.id, bad);
+                            }
+                        }
                         g.poll_stats.entry(poll.id).or_default().err += 1;
                     }
                     push_log_f(
                         &inner,
-                        &polls_conn_name(&inner, &conn_id),
+                        &conn.name,
                         "ERR",
                         format!("{}: {}", poll.name, msg),
                         false,
@@ -1437,7 +1478,17 @@ fn conn_loop(
                 }
             }
         }
-        thread::sleep(Duration::from_millis(if did { 3 } else { 15 }));
+        // Ждём до ближайшего срока опроса (не дольше 50 мс), а не крутимся каждые
+        // 3/15 мс (аудит v1.24: сотни lock-ов/с на соединение вхолостую).
+        let next_wake = polls
+            .iter()
+            .filter_map(|p| next_due.get(&p.id).copied())
+            .min()
+            .map(|t| t.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_millis(50));
+        let cap = if did { Duration::from_millis(50) } else { Duration::from_millis(15) };
+        let sleep_for = next_wake.max(Duration::from_millis(3)).min(cap);
+        thread::sleep(sleep_for);
     }
 }
 

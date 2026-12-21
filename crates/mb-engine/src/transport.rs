@@ -11,6 +11,7 @@ use mb_proto::{ascii, mbap, rtu};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::thread;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Одна сырая линия обмена: направление + hex-байты кадра. Сырой монитор
@@ -25,17 +26,32 @@ pub struct RawFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub func: Option<u8>,
     pub hex: String,
+    /// Монотонный номер кадра: сырой монитор читает только новые (аудит v1.24).
+    #[serde(skip)]
+    pub seq: u64,
 }
+
+/// Байты в hex-строку «11 03 00 02 …» без аллокаций на каждый байт.
+pub fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    s
+}
+
+static NEXT_RAW_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Кольцевой буфер сырых кадров, общий между транспортами и движком.
 pub type RawSink = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<RawFrame>>>;
 
 /// Положить кадр в кольцо (ёмкость 2000, старые вытесняются).
 pub fn push_raw(sink: &RawSink, dir: &str, unit: Option<u8>, func: Option<u8>, bytes: &[u8]) {
-    let mut hex = String::with_capacity(bytes.len() * 3 + 1);
-    for b in bytes {
-        hex.push_str(&format!("{b:02X} "));
-    }
     let frame = RawFrame {
         ts_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -44,7 +60,8 @@ pub fn push_raw(sink: &RawSink, dir: &str, unit: Option<u8>, func: Option<u8>, b
         dir: dir.into(),
         unit,
         func,
-        hex: hex.trim_end().to_string(),
+        hex: hex_bytes(bytes),
+        seq: NEXT_RAW_SEQ.fetch_add(1, AtomicOrdering::Relaxed),
     };
     if let Ok(mut q) = sink.lock() {
         q.push_front(frame);
@@ -141,6 +158,7 @@ impl RtuOverTcpTransport {
         stream
             .set_read_timeout(Some(timeout))
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
+            .and_then(|_| stream.set_nodelay(true))
             .map_err(io_err)?;
         Ok(Self { stream, raw: None })
     }
@@ -286,6 +304,7 @@ impl AsciiOverTcpTransport {
         stream
             .set_read_timeout(Some(timeout))
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
+            .and_then(|_| stream.set_nodelay(true))
             .map_err(io_err)?;
         Ok(Self { stream, raw: None })
     }
