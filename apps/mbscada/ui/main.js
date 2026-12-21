@@ -450,11 +450,27 @@ function updateAlarms() {
   }
 }
 
+// Сигнатура панели аварий — БЕЗ живых display/msg/quality: они меняются каждый
+// опрос и раньше пересобирали список (сбрасывая scrollTop и фокус — аудит v1.24).
 function alarmsSig() {
   return JSON.stringify([window.LANG,
-    Object.values(AL.active).map((a) => [a.key, a.ack, a.level, a.display, a.msg, a.quality, a.since, a.poll, a.disp]),
+    Object.values(AL.active).map((a) => [a.key, a.ack, a.level, a.since, a.poll, a.name, a.disp]),
     AL.hist.length,
     AL.hist.map((a) => [a.key, a.since, a.cleared])]);
+}
+
+/** Точечно обновить значения/тексты существующих карточек аварий. */
+function updateAlarmValues() {
+  if (!AL.dom) return;
+  for (const [key, refs] of AL.dom) {
+    const a = AL.active[key];
+    if (!a || !refs || !refs.el || !refs.el.isConnected) continue;
+    if (refs.val) refs.val.textContent = (a.display || "") + (a.unit ? " " + a.unit : "");
+    if (refs.msg) {
+      refs.msg.innerHTML = esc(a.msg) +
+        (a.quality === "bad" ? ' · <span class="bad">' + esc(t("al_bad_conn")) + "</span>" : "");
+    }
+  }
 }
 
 /* Цветная метка уровня рядом со значением — критичность читается сразу,
@@ -466,7 +482,7 @@ function sevChip(level) {
 }
 
 function renderAlarms() {
-  if (!sigChanged("alarms", alarmsSig())) return;
+  if (!sigChanged("alarms", alarmsSig())) { updateAlarmValues(); return; }
   const badge = $("alarmBadge");
   if (badge) {
     const unacked = Object.values(AL.active).filter((a) => !a.ack).length;
@@ -479,15 +495,17 @@ function renderAlarms() {
   const items = Object.values(AL.active).sort((a, b) => (a.ack - b.ack)
     || ((SEV_RANK[a.level] ?? 9) - (SEV_RANK[b.level] ?? 9)) || (b.since - a.since));
   if (!items.length) act.innerHTML = `<div class="empty">${esc(t("al_none"))}</div>`;
+  AL.dom = new Map();
   for (const a of items) {
     const el = document.createElement("div");
     el.className = "al-item lv-" + a.level + (a.ack ? " ack" : "");
     el.innerHTML = `<div class="al-top"><span class="al-dot"></span>
         <span class="al-time">${hms(a.since)}</span>
         <b class="grow">${esc(a.name)}</b>
-        <span class="mono">${esc(a.display)}${a.unit ? " " + esc(a.unit) : ""}</span>${sevChip(a.level)}</div>
-      <div class="al-bot"><span class="grow">${esc(a.msg)}${a.quality === "bad" ? ' · <span class="bad">' + esc(t("al_bad_conn")) + "</span>" : ""}</span>
+        <span class="mono al-val">${esc(a.display)}${a.unit ? " " + esc(a.unit) : ""}</span>${sevChip(a.level)}</div>
+      <div class="al-bot"><span class="grow al-msg">${esc(a.msg)}${a.quality === "bad" ? ' · <span class="bad">' + esc(t("al_bad_conn")) + "</span>" : ""}</span>
         <span class="sub">${esc(a.poll)} @${esc(a.disp)}</span></div>`;
+    AL.dom.set(a.key, { el, val: el.querySelector(".al-val"), msg: el.querySelector(".al-msg") });
     el.title = t("al_jump_hint") + " · Enter / Space";
     el.onclick = () => alarmJump(a.rowKey || a.key);
     // Карточка аварии управляется с клавиатуры (v1.14): Tab до неё,
@@ -759,7 +777,7 @@ async function updCheck(auto) {
   if (!hasTauri) return;
   try {
     const info = await invoke("update_check");
-    if (info) {
+    if (info && info.version) {
       updBannerShow(info);
     } else if (!auto) {
       footer(t("upd_none"));
@@ -1033,20 +1051,33 @@ async function testConn() {
   } catch (e) { footer("✗ " + e, true); }
 }
 
+// Тик не накладывается на предыдущий (аудит v1.24): медленный snapshot больше
+// не копит очередь вызовов, а ошибки шагов не срывают рендер целиком.
+let REFRESHING = false;
 async function refresh() {
+  if (REFRESHING) return;
+  REFRESHING = true;
   try {
     if (!hasTauri) { render(); return; } // browser preview: empty, no fake data
-    snap = await invoke("snapshot");
+    try {
+      snap = await invoke("snapshot");
+    } catch (e) {
+      footer(t("err_prefix") + e, true);
+      return;
+    }
+    // CSV-архив — вне пути рендера: диск не задерживает UI-тик.
     if (csvEnabled() && snap) {
       const pollsForCsv = snap.polls.length ? snap.polls : cfg.polls;
-      await csvMaybeAppend(pollsForCsv, snap.computed || []);
+      csvMaybeAppend(pollsForCsv, snap.computed || []).catch(() => {});
     }
-    render();
-    slaveTick();
-    tourTick();
-    mqttTick();
-    monPoll();
-  } catch (e) { footer(t("err_prefix") + e, true); }
+    try { render(); } catch (e) { console.error(e); footer(t("err_prefix") + e, true); }
+    try { slaveTick(); } catch (e) { console.error(e); }
+    try { tourTick(); } catch (e) { console.error(e); }
+    try { mqttTick(); } catch (e) { console.error(e); }
+    try { monPoll(); } catch (e) { console.error(e); }
+  } finally {
+    REFRESHING = false;
+  }
 }
 
 /* ------------------------------------------------------------- rendering -- */
@@ -1288,6 +1319,16 @@ function renderGrid() {
 
 function buildGrid(grid) {
   grid.innerHTML = "";
+  // Плавающие таблицы мастера живут в #floatLayer: при перестройке (язык,
+  // формат, набор строк) старые узлы убираем — иначе копились «сироты»
+  // (аудит v1.24). Слейв-карточки (data-poll="slp…") и панель сканера — не трогаем.
+  const flayer = document.getElementById("floatLayer");
+  if (flayer) {
+    for (const c of [...flayer.children]) {
+      const dp = (c.dataset && c.dataset.poll) || "";
+      if (c.classList.contains("card") && dp && !dp.startsWith("slp") && dp !== "scanres") c.remove();
+    }
+  }
   const computed = (snap && snap.computed) || [];
   if (computed.length) grid.appendChild(computedCard(computed));
   const polls = snap && snap.polls.length ? snap.polls : cfg.polls.map((p) => ({ ...p, rows: [], last_poll_ms: 0 }));
@@ -1370,9 +1411,10 @@ function buildGrid(grid) {
       const alarm = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
       // sentinel-строка — не измерение: без спарклайна (mbmap §4.2)
       const spark = r.tag ? "" : sparkline(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
-      tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td>${esc(r.name)}</td>
+      const alCls = r.alarm_level && r.alarm_level !== "ok" ? "alv-" + r.alarm_level : "";
+      tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td><span class="nm">${esc(r.name)}</span></td>
         <td class="mono"><b>${esc(rowDispText(cfgP, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
-        <td class="${r.quality}">${r.quality}</td><td>${alarm}</td>`;
+        <td class="${r.quality}">${r.quality}</td><td class="${alCls}">${alarm}</td>`;
       tr.title = t("row_write_hint");
       tr.onclick = () => writeRow(p, r);
       // Тренд: двойной клик по строке или клик по ячейке спарклайна.
@@ -1402,7 +1444,8 @@ function buildGrid(grid) {
       }
       rec.rows.set(rowKey, tr);
       rec.cells.set(rowKey, {
-        val: tr.children[2].firstChild, name: tr.children[1], spark: tr.children[3],
+        val: tr.children[2].firstChild, name: tr.children[1],
+        nm: tr.children[1].querySelector(".nm"), spark: tr.children[3],
         q: tr.children[5], al: tr.children[6], bits: bitstrip,
       });
       tb.appendChild(tr);
@@ -1657,6 +1700,7 @@ function bindCardDrag(card, head, pid) {
 
 // Per-tick in-place update of every row cell (no DOM replacement at all).
 function updateGridTick() {
+  const hiddenView = $("viewTables").hidden;
   const cfgById = {};
   cfg.polls.forEach((q) => { cfgById[q.id] = q; });
   const polls = snap && snap.polls.length ? snap.polls : cfg.polls;
@@ -1666,27 +1710,38 @@ function updateGridTick() {
     const cfgP = cfgById[p.id] || p;
     const rows = (p.rows && p.rows.length) ? p.rows : synthRows(cfgP);
     for (const r of rows) {
+      if (hiddenView) {
+        // Вкладка таблиц скрыта: копим историю спарклайнов, но DOM/SVG не трогаем
+        // (аудит v1.24: раньше каждые 300 мс шёл innerHTML-SVG на каждую строку).
+        if (!r.tag) pushSpark(p.id, r, String(r.scaled != null ? r.scaled : r.raw));
+        continue;
+      }
       const rowKey = p.id + ":" + r.addr;
       const tr = rec.rows.get(rowKey);
       const cell = rec.cells.get(rowKey);
       if (!tr || !cell) { GRID.sig = null; renderGrid(); return; }
-      rec.data.set(rowKey, { p: cfgP, r });
-      tr.classList.toggle("blink", !!r.blink);
+      if (tr._blink !== !!r.blink) { tr._blink = !!r.blink; tr.classList.toggle("blink", !!r.blink); }
       if (JUMP.key === rowKey && Date.now() < JUMP.until) {
-        tr.classList.add("flashrow");
+        if (!tr.classList.contains("flashrow")) tr.classList.add("flashrow");
         if (!JUMP.scrolled) {
           JUMP.scrolled = true;
           setTimeout(() => tr.scrollIntoView({ block: "center", behavior: "smooth" }), 0);
         }
-      } else {
+      } else if (tr.classList.contains("flashrow")) {
         tr.classList.remove("flashrow");
       }
       const rs = cfgP.rowStyles ? cfgP.rowStyles[String(r.addr)] : null;
-      if (r.fg) tr.style.color = r.fg; else tr.style.color = rs && rs.fg ? rs.fg : "";
-      if (r.bg) tr.style.background = r.bg; else tr.style.background = rs && rs.bg ? rs.bg : "";
-      cell.val.textContent = rowDispText(cfgP, r, dispModeOf(p.id, r.addr));
-      cell.name.textContent = r.name;
-      cell.spark.innerHTML = sparklineSvgOnly(p.id, r);
+      const fg = r.fg || (rs && rs.fg ? rs.fg : "");
+      if (tr._fg !== fg) { tr._fg = fg; tr.style.color = fg; }
+      const bg = r.bg || (rs && rs.bg ? rs.bg : "");
+      if (tr._bg !== bg) { tr._bg = bg; tr.style.background = bg; }
+      const dispTxt = rowDispText(cfgP, r, dispModeOf(p.id, r.addr));
+      if (cell._disp !== dispTxt) { cell._disp = dispTxt; cell.val.textContent = dispTxt; }
+      // Имя меняем ТОЛЬКО в .nm: полоска именованных бит — соседний узел в <td>
+      // (раньше textContent= сносил .bitstrip каждые 300 мс — баг аудита v1.24).
+      if (cell.nm && cell._name !== r.name) { cell._name = r.name; cell.nm.textContent = r.name; }
+      const svg = sparklineSvgOnly(p.id, r);
+      if (cell._spark !== svg) { cell._spark = svg; cell.spark.innerHTML = svg; }
       if (cell.bits) {
         const w = wordValueOf(r);
         const labels = bitLabelsOf(cfg, p.id, r.addr) || {};
@@ -1698,14 +1753,23 @@ function updateGridTick() {
         }
         cell.bits.title = bitsTitle(w, labels);
       }
-      cell.q.textContent = r.quality;
-      cell.q.className = r.quality;
-      cell.al.innerHTML = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
+      if (cell._q !== r.quality) { cell._q = r.quality; cell.q.textContent = r.quality; cell.q.className = r.quality; }
+      const alTxt = r.alarm_level && r.alarm_level !== "ok" ? ICO.warn + " " + esc(r.alarm_msg || r.alarm_level) : "";
+      if (cell._al !== alTxt) {
+        cell._al = alTxt;
+        cell.al.innerHTML = alTxt;
+        cell.al.className = r.alarm_level && r.alarm_level !== "ok" ? "alv-" + r.alarm_level : "";
+      }
     }
-    if (rec.stat) rec.stat.textContent = p.last_poll_ms ? p.last_poll_ms.toFixed(1) + " " + t("ms") : "";
+    if (rec.stat) {
+      const stxt = p.last_poll_ms ? p.last_poll_ms.toFixed(1) + " " + t("ms") : "";
+      if (rec._stat !== stxt) { rec._stat = stxt; rec.stat.textContent = stxt; }
+    }
   }
-  updateComputedTick();
-  bitPanelTick();
+  if (!hiddenView) {
+    updateComputedTick();
+    bitPanelTick();
+  }
 }
 
 function sparklineSvgOnly(pollId, r) {
@@ -1799,21 +1863,24 @@ function renderStats() {
 }
 
 /** Списки значений для фильтров — из того, что реально есть в журнале. */
+/** Селект-фильтр: перестраиваем <option> только по сигнатуре (аудит v1.24:
+    раньше innerHTML писался каждый тик и закрывал открытый список выбора). */
+function fillSelectOptions(sel, items, cur, label) {
+  if (!sel) return;
+  const sig = window.LANG + "|" + items.join(",") + "|" + (cur || "");
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  sel.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
+    items.map((n) => `<option value="${n}">${esc(label(n))}</option>`).join("");
+  sel.value = cur || "";
+}
+
 function fillLogFilters() {
   const log = snap ? snap.log : [];
   const funcs = SlaveUtils.uniqueLogValues(log, "func");
   const units = SlaveUtils.uniqueLogValues(log, "unit");
-  const f = $("logFunc"), u = $("logUnit");
-  if (f) {
-    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
-    f.value = LOGR.func || "";
-  }
-  if (u) {
-    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
-    u.value = LOGR.unit || "";
-  }
+  fillSelectOptions($("logFunc"), funcs, LOGR.func, (n) => "FC" + n);
+  fillSelectOptions($("logUnit"), units, LOGR.unit, (n) => "Slave " + n);
 }
 
 function renderLog() {
@@ -2518,8 +2585,9 @@ function wireForms() {
 
   document.querySelectorAll(".tab").forEach((t) => {
     t.onclick = () => {
-      document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
+      document.querySelectorAll(".tab").forEach((x) => { x.classList.remove("active"); x.setAttribute("aria-selected", "false"); });
       t.classList.add("active");
+      t.setAttribute("aria-selected", "true");
       const v = t.dataset.view;
       document.body.classList.toggle("tab-tables", v === "tables");
       document.body.classList.toggle("tab-schema", v === "schema");
@@ -3425,6 +3493,8 @@ async function slaveTick() {
   const view = $("viewSlave");
   const vis = view && !view.hidden;
   if (!vis && !SLV.running) return;
+  if (SLV.busy) return; // тик не накладывается на предыдущий (аудит v1.24)
+  SLV.busy = true;
   try {
     const st = await invoke("slave_status");
     SLV.running = st.running; SLV.addr = st.addr; SLV.unit = st.unit;
@@ -3433,9 +3503,11 @@ async function slaveTick() {
       fillSlaveUnitSelect();
     }
     SLV.rtu = st.rtu; SLV.mode = st.mode; SLV.clients = st.clients;
-    if (SLV.running) { SLV.err = ""; slaveGen(); }
+    // Автогенерация шлёт запись каждые 300 мс — только пока вкладка слейва видна.
+    if (SLV.running) { SLV.err = ""; if (vis) slaveGen(); }
     if (vis || document.querySelector('#floatLayer .card[data-poll^="slp"][data-floated="1"]')) { renderSlaveStatus(); await slaveReadAndFill(); }
   } catch { /* приложение закрывается */ }
+  finally { SLV.busy = false; }
 }
 
 async function slaveRefreshNow() {
@@ -3473,19 +3545,10 @@ async function slaveLogPoll() {
 
 /** Списки значений фильтров монитора — из того, что реально в буфере. */
 function fillSlaveLogFilters(entries) {
-  const f = $("slLogFunc"), u = $("slLogUnit");
   const funcs = [...new Set(entries.map((e) => e.func).filter((x) => x != null))].sort((a, b) => a - b);
   const units = [...new Set(entries.map((e) => e.unit).filter((x) => x != null))].sort((a, b) => a - b);
-  if (f) {
-    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
-    f.value = SLLOG.func || "";
-  }
-  if (u) {
-    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
-    u.value = SLLOG.unit || "";
-  }
+  fillSelectOptions($("slLogFunc"), funcs, SLLOG.func, (n) => "FC" + n);
+  fillSelectOptions($("slLogUnit"), units, SLLOG.unit, (n) => "Slave " + n);
 }
 
 function renderSlaveLog(entries) {
@@ -3876,16 +3939,36 @@ function condText(c, labels) {
     default: return c.kind;
   }
 }
-function miniBtn(html, fn, title) { const b = document.createElement("button"); b.className = "mini"; b.innerHTML = html; b.onclick = fn; if (title) b.title = title; return b; }
+function miniBtn(html, fn, title, label) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "mini";
+  b.innerHTML = html;
+  b.onclick = fn;
+  let ttl = title || "";
+  if (!ttl && typeof html === "string") {
+    // Иконочные кнопки списков (без текста) — доступное имя из иконки.
+    if (html.includes("i-edit")) ttl = t("act_edit");
+    else if (html.includes("i-x")) ttl = t("act_delete");
+    else if (html.includes("i-plus")) ttl = t("act_add");
+  }
+  if (ttl) { b.title = ttl; b.setAttribute("aria-label", label || ttl); }
+  return b;
+}
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function footer(text, bad) { const b = $("errbar"); b.className = "errbar" + (bad ? " bad" : ""); b.textContent = text; }
 
 /* ------------------------------------------------------------- schema ---- */
 let drag = null;
 
+// Карта строк по ключу «poll:addr» — строим один раз на снапшот (аудит v1.24:
+// раньше пересобиралась на каждый виджет каждый тик).
 function liveMap() {
+  if (liveMap._snap === snap && liveMap._m) return liveMap._m;
   const m = {};
   if (snap) for (const p of snap.polls) for (const row of (p.rows || [])) m[`${p.id}:${row.addr}`] = row;
+  liveMap._snap = snap;
+  liveMap._m = m;
   return m;
 }
 
@@ -4149,7 +4232,7 @@ function updateSchemaTick() {
         ? (((row.raw || 0) >> (Number(w.bit) & 15)) & 1) === 1
         : (row.raw || 0) === onV);
       refs.btn.className = "mbtn" + (on ? " on" : "");
-      refs.btn.textContent = w.btnLabel || (on ? "ВКЛ" : "ВЫКЛ");
+      refs.btn.textContent = w.btnLabel || (on ? t("w_on") : t("w_off"));
     }
   }
 }
@@ -4305,12 +4388,11 @@ function openWidgetModal(w) {
     renderSchema();
   };
   $("wmodalCancel").onclick = () => { $("wmodal").hidden = true; };
-  // Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9)
+  // Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9). Esc закрывает
+  // его централизованно (kbEsc) — раньше здесь утекал document-слушатель на
+  // каждое открытие окна виджета (аудит v1.24).
   $("reportClose").onclick = () => { $("reportModal").hidden = true; };
   $("reportModal").onclick = (e) => { if (e.target.id === "reportModal") $("reportModal").hidden = true; };
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !$("reportModal").hidden) $("reportModal").hidden = true;
-  });
 }
 
 // Слайдер виджета пишет raw-регистр (диапазон настраивается в виджете).
@@ -4643,7 +4725,8 @@ function trendRangesUi() {
   for (const r of window.Trend.TREND_RANGES) {
     const b = document.createElement("button");
     b.className = "mini" + (r.key === trendSt.range ? " active" : "");
-    b.textContent = r.ru;
+    // Подписи диапазонов — по текущему языку (раньше были всегда русскими; аудит v1.24).
+    b.textContent = window.LANG === "ru" ? r.ru : r.en;
     b.onclick = () => { trendSt.range = r.key; trendRangesUi(); trendLoad(); };
     box.appendChild(b);
   }
@@ -5016,7 +5099,7 @@ function bindScanner() {
 const KB = { sel: null };
 
 function kbModalOpen() {
-  for (const id of ["helpModal", "wmodal", "modal", "trendModal"]) {
+  for (const id of ["helpModal", "wmodal", "modal", "trendModal", "reportModal"]) {
     const m = $(id);
     if (m && !m.hidden) return true;
   }
@@ -5028,6 +5111,7 @@ function kbEsc() {
   const rm = document.getElementById("rowMenu");
   if (rm) { rm.remove(); return true; }
   const help = $("helpModal"); if (help && !help.hidden) { help.hidden = true; return true; }
+  const rep0 = $("reportModal"); if (rep0 && !rep0.hidden) { rep0.hidden = true; return true; }
   const wm = $("wmodal"); if (wm && !wm.hidden) { const c = $("wmodalCancel"); if (c) c.click(); return true; }
   const tm = $("trendModal"); if (tm && !tm.hidden) { trendClose(); return true; }
   const vm = $("modal"); if (vm && !vm.hidden) { const c = $("modalCancel"); if (c) c.click(); return true; }
@@ -5041,21 +5125,26 @@ function helpOpen() {
   if (c && c.focus) c.focus();
 }
 
+// Строки всех таблиц: мастер (в т.ч. откреплённые в #floatLayer) и slave.
+// Раньше плавающие/слейв-таблицы выпадали из стрелочной навигации (аудит v1.24).
+const KB_ROW_SEL = "#grid tr[data-key], #floatLayer tr[data-key], #slTables tr[data-key]";
+const KB_CARD_SEL = "#grid .card, #floatLayer .card, #slTables .card";
+
 function kbGridRows() {
-  return Array.from(document.querySelectorAll("#grid tr[data-key]"));
+  return Array.from(document.querySelectorAll(KB_ROW_SEL));
 }
 
 /** Вернуть класс выделения после перестройки таблицы. */
 function kbReapplySel() {
   if (!KB.sel) return;
-  const sel = (window.CSS && CSS.escape) ? CSS.escape(KB.sel) : KB.sel;
-  const tr = document.querySelector(`#grid tr[data-key="${sel}"]`);
-  if (tr) tr.classList.add("kb-sel");
+  for (const tr of kbGridRows()) {
+    if (tr.dataset.key === KB.sel) { tr.classList.add("kb-sel"); return; }
+  }
 }
 
 function kbSetSel(tr, scroll = true) {
   if (!tr || !tr.dataset || !tr.dataset.key) return;
-  document.querySelectorAll("#grid tr.kb-sel").forEach((x) => x.classList.remove("kb-sel"));
+  document.querySelectorAll("tr.kb-sel").forEach((x) => x.classList.remove("kb-sel"));
   tr.classList.add("kb-sel");
   KB.sel = tr.dataset.key;
   if (scroll) {
@@ -5075,7 +5164,7 @@ function kbGridNav(key) {
   }
   const card = tr.closest(".card");
   const cardRows = card ? Array.from(card.querySelectorAll("tr[data-key]")) : rows;
-  const cards = Array.from(document.querySelectorAll("#grid .card"));
+  const cards = Array.from(document.querySelectorAll(KB_CARD_SEL));
   const ci = cards.indexOf(card);
   let target = null;
   if (key === "ArrowDown") target = rows[Math.min(rows.length - 1, cur + 1)];
@@ -5116,8 +5205,8 @@ function kbGlobal(ev) {
     if (k === "s") { ev.preventDefault(); const b = $("btnSave"); if (b) b.click(); return; }
     if (k === "o") { ev.preventDefault(); const b = $("btnLoad"); if (b) b.click(); return; }
     if (k === "k") { ev.preventDefault(); const b = $("btnAckAll"); if (b) b.click(); renderAlarms(); return; }
-    if (["1", "2", "3", "4"].includes(ev.key)) {
-      const v = ["tables", "schema", "slave", "monitor"][Number(ev.key) - 1];
+    if (["1", "2", "3", "4", "5"].includes(ev.key)) {
+      const v = ["tables", "schema", "slave", "monitor", "scan"][Number(ev.key) - 1];
       const tab = document.querySelector(`.tab[data-view="${v}"]`);
       if (tab) { ev.preventDefault(); tab.click(); }
       return;
@@ -5165,19 +5254,10 @@ async function monPoll() {
 }
 
 function fillMonFilters(list) {
-  const f = $("monFunc"), u = $("monUnit");
   const funcs = [...new Set(list.map((e) => e.func).filter((x) => x != null))].sort((a, b) => a - b);
   const units = [...new Set(list.map((e) => e.unit).filter((x) => x != null))].sort((a, b) => a - b);
-  if (f) {
-    f.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      funcs.map((n) => `<option value="${n}">FC${n}</option>`).join("");
-    f.value = MON.func || "";
-  }
-  if (u) {
-    u.innerHTML = `<option value="">${esc(t("lf_all"))}</option>` +
-      units.map((n) => `<option value="${n}">Slave ${n}</option>`).join("");
-    u.value = MON.unit || "";
-  }
+  fillSelectOptions($("monFunc"), funcs, MON.func, (n) => "FC" + n);
+  fillSelectOptions($("monUnit"), units, MON.unit, (n) => "Slave " + n);
 }
 
 function monPass(e) {

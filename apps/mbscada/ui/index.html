@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-app-version="1.24.0">
+<html lang="ru" data-app-version="1.25.0">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=1.24.0" />
-    <link rel="stylesheet" href="theme.css?v=1.24.0" />
-    <link rel="stylesheet" href="bits.css?v=1.24.0" />
+    <link rel="stylesheet" href="styles.css?v=1.25.0" />
+    <link rel="stylesheet" href="theme.css?v=1.25.0" />
+    <link rel="stylesheet" href="bits.css?v=1.25.0" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -479,11 +479,13 @@
       <!-- CENTER: tables / schema -->
       <section class="center">
         <div class="tabs">
-          <div class="tab active" data-view="tables" data-i="tab_tables">Таблицы</div>
-          <div class="tab" data-view="schema" data-i="tab_schema">Схема (SCADA)</div>
-          <div class="tab" data-view="slave" data-i="tab_slave">Slave-симулятор</div>
-          <div class="tab" data-view="monitor" data-i="tab_monitor">Сырой монитор</div>
-          <div class="tab" data-view="scan" data-i="tab_scan">Сканер</div>
+          <div class="tabs-row" role="tablist" aria-label="mbSCADA">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-view="tables" data-i="tab_tables">Таблицы</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="schema" data-i="tab_schema">Схема (SCADA)</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="slave" data-i="tab_slave">Slave-симулятор</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="monitor" data-i="tab_monitor">Сырой монитор</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="scan" data-i="tab_scan">Сканер</button>
+          </div>
           <button id="btnKeys" class="mini keys-open" data-it="kb_btn" title="Горячие клавиши (F1)">?</button>
         </div>
 
@@ -829,7 +831,7 @@
       <div class="modal-box help-box">
         <div class="modal-title" data-i="kb_title">Горячие клавиши</div>
         <ul class="kb-list">
-          <li><kbd>Ctrl</kbd>+<kbd>1…4</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор</span></li>
+          <li><kbd>Ctrl</kbd>+<kbd>1…5</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор, Сканер</span></li>
           <li><kbd>F5</kbd><span data-i="kb_h_engine">старт / стоп опроса</span></li>
           <li><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd><span data-i="kb_h_save">сохранить / открыть проект</span></li>
           <li><kbd>↑</kbd><kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_nav">выбор строки в таблице; ← → — соседняя таблица</span></li>
@@ -846,12 +848,12 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js?v=1.24.0"></script>
-    <script src="i18n.js?v=1.24.0"></script>
-    <script src="bits.js?v=1.24.0"></script>
-    <script src="slave-utils.js?v=1.24.0"></script>
-    <script src="trend.js?v=1.24.0"></script>
-    <script src="main.js?v=1.24.0"></script>
+    <script src="vendor/fluent-bundle.js?v=1.25.0"></script>
+    <script src="i18n.js?v=1.25.0"></script>
+    <script src="bits.js?v=1.25.0"></script>
+    <script src="slave-utils.js?v=1.25.0"></script>
+    <script src="trend.js?v=1.25.0"></script>
+    <script src="main.js?v=1.25.0"></script>
   
 </body>
 </html>

@@ -20,7 +20,8 @@ html[data-theme="luna"] {
   --panel: #f4f1e6;
   --panel2: #efece0;
   --head-bg: #e3e0d2;
-  --topbar-bg: linear-gradient(180deg, #0b58c8 0%, #3e8fe0 100%);
+  /* светлый конец градиента затемнён: белый текст ≥4.5:1 (WCAG AA) */
+  --topbar-bg: linear-gradient(180deg, #0b58c8 0%, #1f6fcc 100%);
 
   --field-bg: #ffffff;
   --row-bg: #ffffff;
@@ -31,7 +32,7 @@ html[data-theme="luna"] {
 
   --text: #1a1a1a;
   --muted: #4f4d40;
-  --faint: #82806f;
+  --faint: #6b6959;
 
   --accent: #316ac5;
   --accent-hover: #4282d6;
@@ -42,14 +43,14 @@ html[data-theme="luna"] {
 
   --ok: #0f7b0f;
   --ok-fill: #0f7b0f;
-  --warn: #ffb900;
-  --warn-fg: #241a00;
+  --warn: #8f5a00;
+  --warn-fg: #ffffff;
   --crit: #c50f1f;
   --crit-fill: #c50f1f;
-  --info: #0078d4;
-  --info-fill: #0078d4;
+  --info: #005a9e;
+  --info-fill: #005a9e;
 
-  --focus: #7ba7dd;
+  --focus: #1f4f9c;
 
   /* XP: без скруглений и с Tahoma */
   --r-lg: 0px;

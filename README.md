@@ -62,7 +62,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 </details>
 
-## ⬇ Download v1.15.0
+## ⬇ Download v1.25.0
 
 Prebuilt installers for every platform — no Rust toolchain needed.
 Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/latest):
@@ -127,6 +127,7 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - **Bus scanner (v1.13)**: probe a Slave ID range on any connection (COM / TCP / RTU-over-TCP) with a single read; responders come back with response time and a "+ poll" button.
 - **Keyboard control (v1.14)**: `Ctrl+1…4` tabs, `F5` start/stop polling, `Ctrl+S` / `Ctrl+O` save/open, `Ctrl+K` acknowledge all alarms, `F1` / `?` shortcut help. In the Tables tab `↑ ↓ PgUp PgDn Home End` move the selected row, `← →` jump between tables, `Enter` opens the write modal for the selected row; `Esc` closes any window or menu; alarm cards are reachable with `Tab` (`Enter` — jump to row, `Space` — acknowledge).
 - **All simultaneous alarms in the panel (v1.14)**: when several thresholds of one register are breached at once (e.g. `hi` and `hihi`), the alarm panel lists every one of them as its own card; the table row still blinks and shows only the most important level.
+- **Hot-path & ergonomics audit (v1.25.0)**: engine, simulator and UI hot paths reworked — allocation-free hex frames, monotonic record ids and incremental raw-monitor reads (`raw_since` / `log_errors_since`) instead of a snapshot + HashSet dedup every tick, rows computed outside the engine lock (`Arc<Vec<Rule>>`, per-connection alarm gates), wake-up at the next due poll, `TCP_NODELAY`, blocking slave sockets with a read timeout. UI: single-flight `refresh()`, incremental alarm panel (node, focus and scroll survive), no DOM work for a hidden tables tab, filter dropdowns rebuild only on signature change, floating-table orphans dropped, keyboard navigation covers floating and slave tables (`Ctrl+1…5`), `role=tab` tabs with `aria-selected`. Ergonomics per ISA-101/HPHMI, ISA-18.2 and WCAG 2.2: alarm colour = severity (`hihi`/`lolo` red, `hi`/`lo` amber) and direction in the label, background-pulse blink instead of whole-row opacity, right-aligned Value column, `:focus-visible` ring, `prefers-reduced-motion`, ≥3:1 control borders, AA fixes for the Luna XP theme, `i18n-usage` key test.
 
 ### 🗺 SCADA mode (mimic diagrams)
 

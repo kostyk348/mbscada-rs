@@ -14,7 +14,7 @@ var DICT = {
     "hero.live": "All local — no cloud, no telemetry",
     "hero.title": "Modbus Poll, reimagined — in pure Rust.",
     "hero.sub": "A clean-room Modbus SCADA: poll TCP & RTU devices into live tables, import real Modbus Poll .mbp/.mbw files byte-exactly, style every row with a 32-branch rule tree, build operator mimics and emulate slave devices — in a single ~6 MB executable.",
-    "hero.cta.dl": "⬇ Download v1.14",
+    "hero.cta.dl": "⬇ Download v1.25",
     "hero.cta.gh": "★ View on GitHub",
 
     "stat1": "single executable",
@@ -60,7 +60,9 @@ var DICT = {
     "f17.t": "Devices on the bus + error simulator <span class=\"tag\">v1.13</span>",
     "f17.d": "The slave simulator serves several devices on one line (even one RS-485 bus), each with its own ID, address range, response delay and error mode — normal, silent or exception 02. The master sees a late answer, silence or an exception — exactly what you need to test timeouts and retries.",
     "f18.t": "Raw monitor &amp; bus scanner <span class=\"tag\">v1.13</span>",
-    "f18.d": "A dedicated Raw monitor tab: master and slave-simulator traffic in one feed, filters by function, unit, start register and source, line garbage as hex, accumulating history and an always-on-top mode. Plus a bus scanner: probe a Slave ID range on any connection and add a poll for every responder. Keyboard control: Ctrl+1…4 tabs, F5 start/stop, Ctrl+S/O, Ctrl+K ack all, F1 help; tables navigate with arrows, PgUp/PgDn, Home/End and Enter to write.",
+    "f18.d": "A dedicated Raw monitor tab: master and slave-simulator traffic in one feed, filters by function, unit, start register and source, line garbage as hex, accumulating history and an always-on-top mode. Plus a bus scanner: probe a Slave ID range on any connection and add a poll for every responder. Keyboard control: Ctrl+1…5 tabs, F5 start/stop, Ctrl+S/O, Ctrl+K ack all, F1 help; tables navigate with arrows, PgUp/PgDn, Home/End and Enter to write — floating and slave tables included.",
+    "f19.t": "Hot-path &amp; ergonomics audit <span class=\"tag\">v1.25</span>",
+    "f19.d": "Engine, simulator and UI hot paths reworked: allocation-free hex frames, monotonic record ids and incremental monitor reads instead of snapshot+dedup every tick, rows computed outside the engine lock, Adaptive poll wake-up, TCP_NODELAY and blocking slave sockets. UI: single-flight refresh, incremental alarm panel (focus and scroll survive), no DOM work for hidden tabs, filter dropdowns no longer closed by a tick, all keyboard navigation covers floating/slave tables. Ergonomics per ISA-101/18.2 and WCAG 2.2: alarm colour by severity with direction labels, background-pulse blink instead of row opacity, right-aligned numeric column, focus-visible ring, reduced-motion, role=tab buttons, 3:1 control borders, AA fixes for the Luna XP theme.",
 
     "sec.s.title": "A 30-second look",
     "sec.s.lead": "Real screenshots from the demo project — tables, mimic and the watch window, exactly as they ship.",
@@ -83,7 +85,7 @@ var DICT = {
     "a.opc": "OPC UA server: headless, for the same project — opc.tcp, quality, coalesced polling, write-back; pure-Rust stack, no OpenSSL.",
     "a.mqtt": "A minimal MQTT 3.1.1 publisher: CONNECT / PUBLISH / PINGREQ, change-only, zero dependencies.",
 
-    "sec.d.title": "Download v1.10.0",
+    "sec.d.title": "Download v1.25.0",
     "sec.d.lead": "Prebuilt installers for every platform — no Rust toolchain needed. Built automatically by GitHub Actions from a v* tag: four runners, one commit, all platforms.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "NSIS installer .exe · .msi — or a portable zip that runs without installing (WebView2 is preinstalled on Win10/11).",
@@ -103,7 +105,7 @@ var DICT = {
 
     "sec.r.title": "Roadmap",
     "sec.r.lead": "Shipped so far and what’s next — open an issue if something matters to you.",
-    "r0": "v1.0–v1.13: live tables, rule tree, alarm panel, mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing, auto-update, native desktop UI, raw monitor, bus scanner, bit-bound mimic widgets, devices + error simulator",
+    "r0": "v1.0–v1.25: live tables, rule tree, alarm panel (all simultaneous alarms, ISA-18.2 colours), mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing (+ Sparkplug B, SunSpec presets), auto-update, native desktop UI, raw monitor, bus scanner, bit-bound mimic widgets, devices + error simulator, four UI languages and two themes (v1.16), mbmap register maps, keyboard control, and the v1.25 hot-path + ergonomics audit",
     "r1b": "Alarm history export with filters",
     "r2": "Trend plots for computed tags",
     "r3": "More mimic widgets and archive scheduling",
@@ -128,7 +130,7 @@ var DICT = {
     "hero.live": "Всё локально — без облака и телеметрии",
     "hero.title": "Modbus Poll, переосмысленный — на чистом Rust.",
     "hero.sub": "Clean-room SCADA для Modbus: опрос устройств по TCP и RTU в живые таблицы, byte-exact импорт настоящих файлов Modbus Poll (.mbp/.mbw), дерево правил на 32 ветки, операторская мимика и встроенный симулятор slave-устройств — в одном бинарнике ~6 МБ.",
-    "hero.cta.dl": "⬇ Скачать v1.14",
+    "hero.cta.dl": "⬇ Скачать v1.25",
     "hero.cta.gh": "★ Смотреть на GitHub",
 
     "stat1": "исполняемый файл",
@@ -174,7 +176,9 @@ var DICT = {
     "f17.t": "Устройства на шине + error simulator <span class=\"tag\">v1.13</span>",
     "f17.d": "Slave-симулятор обслуживает несколько устройств на одной линии (хоть на шине RS-485): у каждого свой ID, диапазон, задержка ответа и режим ошибок — норма, молчание или exception 02. Мастер видит поздний ответ, тишину или исключение — то, что нужно для проверки таймаутов и ретраев.",
     "f18.t": "Сырой монитор и сканер шины <span class=\"tag\">v1.13</span>",
-    "f18.d": "Отдельная вкладка «Сырой монитор»: трафик мастера и slave-симулятора в одной ленте, фильтры по функции, устройству, начальному регистру и источнику, мусор линии hex-строкой, накопительная история и режим «поверх всего». Плюс сканер шины: перебор диапазона Slave ID на любом соединении и опрос в один клик для каждого ответившего. Управление с клавиатуры: Ctrl+1…4, F5, Ctrl+S/O, Ctrl+K (квитировать все), F1 — справка; в таблицах — стрелки, PgUp/PgDn, Home/End, Enter — запись значения.",
+    "f18.d": "Отдельная вкладка «Сырой монитор»: трафик мастера и slave-симулятора в одной ленте, фильтры по функции, устройству, начальному регистру и источнику, мусор линии hex-строкой, накопительная история и режим «поверх всего». Плюс сканер шины: перебор диапазона Slave ID на любом соединении и опрос в один клик для каждого ответившего. Управление с клавиатуры: Ctrl+1…5, F5, Ctrl+S/O, Ctrl+K (квитировать все), F1 — справка; в таблицах — стрелки, PgUp/PgDn, Home/End, Enter — запись значения, включая плавающие и slave-таблицы.",
+    "f19.t": "Аудит горячих путей и эргономики <span class=\"tag\">v1.25</span>",
+    "f19.d": "Переработаны горячие пути движка, симулятора и UI: hex-кадры без аллокаций на байт, монотонные номера записей и инкрементальное чтение монитора вместо snapshot+дедуп на каждом тике, расчёт строк вне замка движка, пробуждение опроса к сроку, TCP_NODELAY и блокирующие сокеты slave. UI: single-flight refresh, инкрементальная панель аварий (фокус и прокрутка переживают тик), скрытая вкладка не трогает DOM, выпадающие фильтры не закрываются тиком, клавиатурная навигация охватывает плавающие и slave-таблицы. Эргономика по ISA-101/18.2 и WCAG 2.2: цвет аварии по важности с подписью направления, мигание фоном вместо прозрачности строки, числовая колонка вправо, кольцо focus-visible, reduced-motion, вкладки role=tab, рамки контролов 3:1, исправления AA для темы Luna XP.",
 
     "sec.s.title": "Полминуты взгляда",
     "sec.s.lead": "Настоящие скриншоты из демо-проекта — таблицы, мимика и окно параметров ровно в том виде, в каком поставляются.",
@@ -197,7 +201,7 @@ var DICT = {
     "a.opc": "Сервер OPC UA: headless для того же проекта — opc.tcp, качество, коалесцированный опрос, обратная запись; чистый Rust без OpenSSL.",
     "a.mqtt": "Минимальный издатель MQTT 3.1.1: CONNECT / PUBLISH / PINGREQ, только изменения, ноль зависимостей.",
 
-    "sec.d.title": "Скачать v1.10.0",
+    "sec.d.title": "Скачать v1.25.0",
     "sec.d.lead": "Готовые установщики под все платформы — тулчейн не нужен. Каждый релиз собирается автоматически GitHub Actions из тега v*: четыре раннера, один коммит, все платформы.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "Установщик NSIS .exe · .msi — или portable zip, который запускается без установки (WebView2 уже в Win10/11).",
@@ -217,7 +221,7 @@ var DICT = {
 
     "sec.r.title": "Планы",
     "sec.r.lead": "Что уже сделано и что дальше — если что-то из этого важно вам, откройте issue.",
-    "r0": "v1.0–v1.13: живые таблицы, дерево правил, панель аварий, мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT, автообновление, нативный настольный UI, сырой монитор, сканер шины, биты на схеме, устройства + error simulator",
+    "r0": "v1.0–v1.25: живые таблицы, дерево правил, панель аварий (все одновременные аварии, цвета по ISA-18.2), мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT (+ Sparkplug B, пресеты SunSpec), автообновление, нативный настольный UI, сырой монитор, сканер шины, биты на схеме, устройства + error simulator, четыре языка и две темы (v1.16), карты регистров mbmap, управление с клавиатуры и аудит горячих путей + эргономики v1.25",
     "r1b": "Экспорт истории аварий с фильтрами",
     "r2": "Графики трендов по вычисляемым тэгам",
     "r3": "Больше виджетов мимики и расписания архивирования",

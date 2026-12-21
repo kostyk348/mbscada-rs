@@ -41,12 +41,13 @@
   --panel: #2b2b2b;
   --panel2: #262626;
   --head-bg: #303030;
-  --field-bg: rgba(255, 255, 255, 0.06);
+  --field-bg: #16191d;
   --row-bg: rgba(255, 255, 255, 0.05);
   --hover-bg: rgba(255, 255, 255, 0.08);
-  --line: rgba(255, 255, 255, 0.10);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --row-line: rgba(255, 255, 255, 0.07);
+  --line: #31383f;
+  /* рамки контролов ≥3:1 к панели (WCAG 1.4.11) */
+  --line-strong: #64707c;
+  --row-line: #262c32;
 
   /* текст */
   --text: #ffffff;
@@ -71,7 +72,7 @@
   /* верхняя панель: тема может дать градиент (Luna XP) */
   --topbar-bg: var(--layer);
 
-  --focus: #99e0ff;
+  --focus: #7fd4ff;
   /* нативная шкала: содержательные контейнеры 5, контролы 4, мелочи 3 */
   --r-lg: 5px;
   --r-md: 4px;
@@ -172,11 +173,18 @@ option { background: var(--panel); color: var(--text); }
 .side { background: var(--layer); overflow: auto; padding: 0; flex: none; min-height: 0; }
 .side.left { width: 320px; border-right: 1px solid var(--line); }
 .side.right { width: 292px; border-left: 1px solid var(--line); }
+@media (max-width: 1440px) {
+  .side.left { width: 284px; }
+  .side.right { width: 264px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+}
 .center { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* вкладки — как в Win11: линия-индикатор снизу, без коробок */
-.tabs { display: flex; gap: 2px; padding: 3px 10px 0; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: 2px; padding: 3px 10px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
+.tabs-row { display: flex; gap: 2px; }
 .tab { padding: 5px 10px 6px; border: none; border-bottom: 2px solid transparent;
   background: none; cursor: pointer; color: var(--faint); font-weight: 500;
+  font: inherit; font-weight: 500;
   border-radius: var(--r-md) var(--r-md) 0 0; }
 .tab:hover { color: var(--text); background: var(--hover-bg); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); background: none; }
@@ -231,20 +239,30 @@ details[open] summary { color: var(--accent); }
 .card:hover { border-color: var(--line-strong); }
 .card-head { display: flex; align-items: center; gap: 8px; padding: 5px 9px;
   background: var(--head-bg); border-bottom: 1px solid var(--line); }
-.card-head h2 { margin: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.card-head h2 { margin: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 58%; }
 .card-head .meta { color: var(--faint); font-size: 10.5px; flex: 1; min-width: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-head .stat { color: var(--faint); font-size: 10.5px; white-space: nowrap; }
 table.regtable { width: 100%; border-collapse: collapse; font-size: 11.5px; }
 table.regtable th { text-align: left; color: var(--faint); font-weight: 500; padding: 4px 8px;
-  border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--head-bg); }
+  border-bottom: 1px solid var(--line); background: var(--head-bg); }
 table.regtable td { padding: 3px 8px; border-bottom: 1px solid var(--row-line);
   font-variant-numeric: tabular-nums; }
+/* Числа — по правому краю (инженерная таблица читается по столбцам значений). */
+table.regtable th:nth-child(3), table.regtable td:nth-child(3) { text-align: right; }
+table.regtable td:nth-child(3) { white-space: nowrap; }
+table.regtable tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.022); }
 table.regtable td.mono { font-family: var(--mono); font-size: 11px; }
 table.regtable tr.row { cursor: pointer; }
 table.regtable tr.row:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
-tr.blink { animation: blinker 1s step-start infinite; }
-@keyframes blinker { 50% { opacity: 0.35; } }
+/* Мигает не вся строка прозрачностью (текст уходил ниже AA) — фоновая
+   подсветка аварии и пульс ячейки «Авария» (ISA-101/18.2, аудит v1.24). */
+tr.blink { animation: rowPulse 1.2s ease-in-out infinite; }
+@keyframes rowPulse {
+  0%, 100% { background: rgba(255, 107, 122, 0.16); }
+  50% { background: rgba(255, 107, 122, 0.05); }
+}
+tr.blink td:last-child { animation: alPulse 1.1s ease-in-out infinite; }
 
 /* value sparkline cell (84px: в двухколоночной сетке карточек колонки
    таблицы должны помещаться без переноса имён) */
@@ -271,7 +289,7 @@ td .spark { display: block; color: var(--accent); opacity: 0.9; width: 84px; hei
 .log-filter select { background: var(--field-bg); color: var(--text);
   border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 2px 5px; font-size: 11px; }
 .log-filter select:focus { outline: none; border-color: var(--accent); }
-.log .ltag { font-size: 9.5px; font-weight: 600; color: var(--accent);
+.log .ltag { font-size: 10.5px; font-weight: 600; color: var(--accent);
   background: var(--accent-dim); border-radius: var(--r-sm); padding: 0 4px; line-height: 14px; }
 .log .e.bad .ltag { color: var(--crit); background: rgba(197, 15, 31, 0.28); }
 
@@ -364,10 +382,12 @@ td .spark { display: block; color: var(--accent); opacity: 0.9; width: 84px; hei
   border-radius: var(--r-sm); padding: 4px 7px; font-size: 11px; cursor: pointer;
   transition: border-color .12s, opacity .12s; }
 .al-item:hover { border-color: var(--line-strong); }
-.al-item.ack { opacity: 0.5; }
+.al-item.ack { opacity: 1; color: var(--faint); }
+.al-item.ack .al-dot { opacity: 0.35; }
+.al-item.ack .al-bot { color: var(--faint); }
 .al-item .al-top, .al-item .al-bot { display: flex; align-items: center; gap: 5px; }
 .al-item .al-bot { color: var(--faint); margin-top: 2px; }
-.al-item .al-time { color: var(--faint); font-family: var(--mono); font-size: 10px; }
+.al-item .al-time { color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
 .al-item .mono { font-family: var(--mono); white-space: nowrap; }
 .al-item .al-top b.grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
@@ -375,17 +395,18 @@ td .spark { display: block; color: var(--accent); opacity: 0.9; width: 84px; hei
 .al-item.lv-hihi .al-dot { background: var(--crit); }
 .al-item.lv-hi { border-left-color: var(--warn); }
 .al-item.lv-hi .al-dot { background: var(--warn); }
-.al-item.lv-lo { border-left-color: var(--info); }
-.al-item.lv-lo .al-dot { background: var(--info); }
-.al-item.lv-lolo { border-left-color: var(--info-fill); }
-.al-item.lv-lolo .al-dot { background: var(--info-fill); }
+.al-item.lv-lo { border-left-color: var(--warn); }
+.al-item.lv-lo .al-dot { background: var(--warn); }
+.al-item.lv-lolo { border-left-color: var(--crit); }
+.al-item.lv-lolo .al-dot { background: var(--crit); }
 /* Метки уровня в панели: те же цвета, что у точки и рамки ряда. */
-.al-sev { flex: none; font-size: 9px; font-weight: 600; letter-spacing: .4px;
+.al-sev { flex: none; font-size: 10px; font-weight: 600; letter-spacing: .4px;
   padding: 1px 5px; border-radius: var(--r-sm); }
 .sev-hihi { background: var(--crit-fill); color: #fff; }
 .sev-hi { background: var(--warn); color: var(--warn-fg); }
-.sev-lo { background: var(--info); color: var(--accent-fg); }
-.sev-lolo { background: var(--info-fill); color: #fff; }
+/* Цвет = важность (нижние уровни в янтарной группе), направление — текст/бейдж. */
+.sev-lo { background: var(--warn); color: var(--warn-fg); }
+.sev-lolo { background: var(--crit-fill); color: #fff; }
 /* Неквитированная критическая точка пульсирует до квитирования. */
 .al-item.lv-hihi:not(.ack) .al-dot { animation: alPulse 1.1s ease-in-out infinite; }
 @keyframes alPulse { 50% { opacity: .25; } }
@@ -401,7 +422,7 @@ tr.calc-row td { border-bottom: 1px solid var(--row-line); }
 /* jump-to-row flash (from the alarm panel) */
 tr.flashrow { outline: 2px solid var(--accent); outline-offset: -2px; }
 tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
-@keyframes flashfade { 50% { opacity: 0.35; } }
+@keyframes flashfade { 50% { background: var(--accent-dim); } }
 
 /* ------------------------------------- floating parameter watch window ---- */
 .watchwin { position: fixed; z-index: 40; width: 318px; max-height: min(72vh, 640px);
@@ -435,10 +456,10 @@ tr.flashrow td { animation: flashfade 0.65s ease-in-out 3; }
 .wparam .wp-bot { display: flex; gap: 10px; color: var(--faint); font-size: 10px;
   font-family: var(--mono); }
 .wparam .wdel, .wparam > button.mini { position: absolute; top: 3px; right: 3px; }
-.wparam.lv-hihi { border-left-color: var(--crit); }
-.wparam.lv-hihi .wp-val { color: var(--crit); }
-.wparam.lv-hi { border-left-color: var(--warn); }
-.wparam.lv-hi .wp-val { color: var(--warn); }
+.wparam.lv-hihi, .wparam.lv-lolo { border-left-color: var(--crit); }
+.wparam.lv-hihi .wp-val, .wparam.lv-lolo .wp-val { color: var(--crit); }
+.wparam.lv-hi, .wparam.lv-lo { border-left-color: var(--warn); }
+.wparam.lv-hi .wp-val, .wparam.lv-lo .wp-val { color: var(--warn); }
 .wparam.lv-lo { border-left-color: var(--info); }
 .wparam.lv-lo .wp-val { color: #93c5fd; }
 .wparam.lv-lolo { border-left-color: var(--info-fill); }
@@ -711,3 +732,20 @@ body.tab-monitor .slaveOnly, body.tab-scan .slaveOnly { display: none; }
 }
 .panel.floated h3 { position: sticky; top: 0; background: var(--head-bg); }
 .card.floated .card-head, .panel.floated h3 { cursor: move; }
+
+
+/* ============ v1.24: фокус-кольцо и reduced-motion (WCAG 2.4.7 / 2.4.13) ==== */
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible,
+summary:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
+  tr.blink { animation: none; background: rgba(255, 107, 122, 0.12); }
+  tr.blink td:last-child, .al-item.lv-hihi:not(.ack) .al-dot, tr.flashrow td { animation: none; }
+}
+
+/* v1.24: ячейка «Авария» в таблице красится тем же уровнем, что панель и бейдж */
+table.regtable td.alv-hihi, table.regtable td.alv-lolo { color: var(--crit); }
+table.regtable td.alv-hi, table.regtable td.alv-lo { color: var(--warn); }
