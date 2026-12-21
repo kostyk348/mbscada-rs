@@ -14,7 +14,7 @@ var DICT = {
     "hero.live": "All local — no cloud, no telemetry",
     "hero.title": "Modbus Poll, reimagined — in pure Rust.",
     "hero.sub": "A clean-room Modbus SCADA: poll TCP & RTU devices into live tables, import real Modbus Poll .mbp/.mbw files byte-exactly, style every row with a 32-branch rule tree, build operator mimics and emulate slave devices — in a single ~6 MB executable.",
-    "hero.cta.dl": "⬇ Download v1.25",
+    "hero.cta.dl": "⬇ Download v1.26",
     "hero.cta.gh": "★ View on GitHub",
 
     "stat1": "single executable",
@@ -62,6 +62,8 @@ var DICT = {
     "f18.t": "Raw monitor &amp; bus scanner <span class=\"tag\">v1.13</span>",
     "f18.d": "A dedicated Raw monitor tab: master and slave-simulator traffic in one feed, filters by function, unit, start register and source, line garbage as hex, accumulating history and an always-on-top mode. Plus a bus scanner: probe a Slave ID range on any connection and add a poll for every responder. Keyboard control: Ctrl+1…5 tabs, F5 start/stop, Ctrl+S/O, Ctrl+K ack all, F1 help; tables navigate with arrows, PgUp/PgDn, Home/End and Enter to write — floating and slave tables included.",
     "f19.t": "Hot-path &amp; ergonomics audit <span class=\"tag\">v1.25</span>",
+    "f20.t": "Demo project &amp; tour rewrite, bus-device ergonomics <span class=\"tag\">v1.26</span>",
+    "f20.d": "The demo comes from one spec (master 0×8, slave range 0×8 RW, generator 0..6, SP 7 free for the slider) — the first poll no longer gets exception 02 and colours pass WCAG AA. The tour opens the needed sections, honours step conditions on entry, highlights topbar buttons, cuts out the target and closes on Esc; the first-launch overlay became a «Where to start» empty state with Demo and Tour buttons. Devices on the bus: templates, ID-range bulk add, duplicate with polls, renaming moves polls, inline delete confirm, duplicate IDs rejected instead of silently dropped, and a running slave shows «changes not applied» + Apply.",
     "f19.d": "Engine, simulator and UI hot paths reworked: allocation-free hex frames, monotonic record ids and incremental monitor reads instead of snapshot+dedup every tick, rows computed outside the engine lock, Adaptive poll wake-up, TCP_NODELAY and blocking slave sockets. UI: single-flight refresh, incremental alarm panel (focus and scroll survive), no DOM work for hidden tabs, filter dropdowns no longer closed by a tick, all keyboard navigation covers floating/slave tables. Ergonomics per ISA-101/18.2 and WCAG 2.2: alarm colour by severity with direction labels, background-pulse blink instead of row opacity, right-aligned numeric column, focus-visible ring, reduced-motion, role=tab buttons, 3:1 control borders, AA fixes for the Luna XP theme.",
 
     "sec.s.title": "A 30-second look",
@@ -85,7 +87,7 @@ var DICT = {
     "a.opc": "OPC UA server: headless, for the same project — opc.tcp, quality, coalesced polling, write-back; pure-Rust stack, no OpenSSL.",
     "a.mqtt": "A minimal MQTT 3.1.1 publisher: CONNECT / PUBLISH / PINGREQ, change-only, zero dependencies.",
 
-    "sec.d.title": "Download v1.25.0",
+    "sec.d.title": "Download v1.26.0",
     "sec.d.lead": "Prebuilt installers for every platform — no Rust toolchain needed. Built automatically by GitHub Actions from a v* tag: four runners, one commit, all platforms.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "NSIS installer .exe · .msi — or a portable zip that runs without installing (WebView2 is preinstalled on Win10/11).",
@@ -130,7 +132,7 @@ var DICT = {
     "hero.live": "Всё локально — без облака и телеметрии",
     "hero.title": "Modbus Poll, переосмысленный — на чистом Rust.",
     "hero.sub": "Clean-room SCADA для Modbus: опрос устройств по TCP и RTU в живые таблицы, byte-exact импорт настоящих файлов Modbus Poll (.mbp/.mbw), дерево правил на 32 ветки, операторская мимика и встроенный симулятор slave-устройств — в одном бинарнике ~6 МБ.",
-    "hero.cta.dl": "⬇ Скачать v1.25",
+    "hero.cta.dl": "⬇ Скачать v1.26",
     "hero.cta.gh": "★ Смотреть на GitHub",
 
     "stat1": "исполняемый файл",
@@ -178,6 +180,8 @@ var DICT = {
     "f18.t": "Сырой монитор и сканер шины <span class=\"tag\">v1.13</span>",
     "f18.d": "Отдельная вкладка «Сырой монитор»: трафик мастера и slave-симулятора в одной ленте, фильтры по функции, устройству, начальному регистру и источнику, мусор линии hex-строкой, накопительная история и режим «поверх всего». Плюс сканер шины: перебор диапазона Slave ID на любом соединении и опрос в один клик для каждого ответившего. Управление с клавиатуры: Ctrl+1…5, F5, Ctrl+S/O, Ctrl+K (квитировать все), F1 — справка; в таблицах — стрелки, PgUp/PgDn, Home/End, Enter — запись значения, включая плавающие и slave-таблицы.",
     "f19.t": "Аудит горячих путей и эргономики <span class=\"tag\">v1.25</span>",
+    "f20.t": "Демо-проект и тур переписаны, эргономика устройств на шине <span class=\"tag\">v1.26</span>",
+    "f20.d": "Демо собирается из единой спецификации (мастер 0×8, диапазон slave 0×8 RW, генератор 0..6, SP 7 свободна под слайдер) — первый опрос больше не получает exception 02, цвета правил проходят WCAG AA. Тур раскрывает нужные секции, держит условие шага на входе, подсвечивает кнопки верхней панели, вырезает цель из затемнения и закрывается по Esc; авто-оверлей заменён стартовым экраном «С чего начать» с кнопками «Демо-проект» и «Обучение». Устройства на шине: шаблоны, массовое добавление диапазоном ID, дублирование с опросами, переименование переносит опросы, inline-подтверждение удаления, дубль ID отклоняется вместо молчаливой потери строки, у запущенного slave — «изменения не применены» + «Применить».",
     "f19.d": "Переработаны горячие пути движка, симулятора и UI: hex-кадры без аллокаций на байт, монотонные номера записей и инкрементальное чтение монитора вместо snapshot+дедуп на каждом тике, расчёт строк вне замка движка, пробуждение опроса к сроку, TCP_NODELAY и блокирующие сокеты slave. UI: single-flight refresh, инкрементальная панель аварий (фокус и прокрутка переживают тик), скрытая вкладка не трогает DOM, выпадающие фильтры не закрываются тиком, клавиатурная навигация охватывает плавающие и slave-таблицы. Эргономика по ISA-101/18.2 и WCAG 2.2: цвет аварии по важности с подписью направления, мигание фоном вместо прозрачности строки, числовая колонка вправо, кольцо focus-visible, reduced-motion, вкладки role=tab, рамки контролов 3:1, исправления AA для темы Luna XP.",
 
     "sec.s.title": "Полминуты взгляда",
@@ -201,7 +205,7 @@ var DICT = {
     "a.opc": "Сервер OPC UA: headless для того же проекта — opc.tcp, качество, коалесцированный опрос, обратная запись; чистый Rust без OpenSSL.",
     "a.mqtt": "Минимальный издатель MQTT 3.1.1: CONNECT / PUBLISH / PINGREQ, только изменения, ноль зависимостей.",
 
-    "sec.d.title": "Скачать v1.25.0",
+    "sec.d.title": "Скачать v1.26.0",
     "sec.d.lead": "Готовые установщики под все платформы — тулчейн не нужен. Каждый релиз собирается автоматически GitHub Actions из тега v*: четыре раннера, один коммит, все платформы.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "Установщик NSIS .exe · .msi — или portable zip, который запускается без установки (WebView2 уже в Win10/11).",

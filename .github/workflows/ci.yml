@@ -37,10 +37,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: node --test (bits.js, slave-utils.js, i18n.js)
-        run: node --test apps/mbscada/ui/bits.test.cjs apps/mbscada/ui/slave-utils.test.cjs apps/mbscada/ui/i18n.test.cjs
-      - name: main.js parses
-        run: node --check apps/mbscada/ui/main.js && node --check apps/mbscada/ui/bits.js && node --check apps/mbscada/ui/slave-utils.js && node --check apps/mbscada/ui/i18n.js
+      - name: node --test (все UI-тесты: bits, slave-utils, i18n, trend, demo, tour)
+        run: |
+          cd apps/mbscada/ui
+          node --test *.test.cjs
+      - name: UI scripts parse
+        run: |
+          for f in apps/mbscada/ui/main.js apps/mbscada/ui/bits.js apps/mbscada/ui/slave-utils.js apps/mbscada/ui/i18n.js apps/mbscada/ui/demo-spec.js apps/mbscada/ui/trend.js; do node --check "$f"; done
 
   wasm:
     # mb-wasm собирается под wasm32: host-тесты уже в `cargo test`, здесь —

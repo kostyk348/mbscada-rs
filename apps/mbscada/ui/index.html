@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-app-version="1.25.0">
+<html lang="ru" data-app-version="1.26.0">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=1.25.0" />
-    <link rel="stylesheet" href="theme.css?v=1.25.0" />
-    <link rel="stylesheet" href="bits.css?v=1.25.0" />
+    <link rel="stylesheet" href="styles.css?v=1.26.0" />
+    <link rel="stylesheet" href="theme.css?v=1.26.0" />
+    <link rel="stylesheet" href="bits.css?v=1.26.0" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -320,7 +320,7 @@
             <summary data-i="sl_polls_add">+ Диапазон</summary>
             <form id="slPollForm" class="form">
               <label><span data-i="f_name">Имя</span> <input id="slPollName" value="Диапазон 1" /></label>
-              <label><span data-i="f_slave_poll">Slave ID</span> <input id="slPollUnit" type="number" min="0" max="247" value="1" /></label>
+              <label><span data-i="f_slave_poll">Slave ID</span> <select id="slPollUnit"></select></label>
               <label><span data-i="f_func">Функция</span>
                 <select id="slPollArea">
                   <option value="holding">03 Holding</option>
@@ -341,6 +341,7 @@
                 <button type="button" class="mini" data-pre="discrete">02 Discrete 0×16</button>
                 <button type="button" class="mini" data-pre="f32">03 f32 0×8</button>
               </div>
+              <div id="slPollErr" class="err" role="alert" hidden></div>
               <div class="formbtns">
                 <button type="submit" id="slPollSubmit" class="primary" data-i="sl_poll_save">Сохранить</button>
                 <button type="button" id="slPollCancel" class="mini" data-i="b_cancel" hidden>Отмена</button>
@@ -526,27 +527,41 @@
             <button id="slBtnStart" class="primary" data-it="sl_start_title"><svg class="ic"><use href="#i-play"/></svg><span data-i="sl_start">▶ Запустить slave</span></button>
             <button id="slBtnStop" data-it="sl_stop_title"><svg class="ic"><use href="#i-stop"/></svg><span data-i="sl_stop">■ Остановить</span></button>
             <span id="slStatus" class="sl-status"></span>
+            <span id="slDirty" class="sl-dirty" hidden>⚠ <span data-i="sl_dirty">изменения не применены</span></span>
+            <button type="button" id="slBtnApply" class="primary mini" hidden data-it="sl_apply_title" data-i="sl_apply">Применить</button>
           </div>
-          <!-- Устройства на шине (отзыв v1.13): как таблицы опросов мастера —
-               у каждого свой Slave ID, диапазон и error simulator. -->
+          <!-- Устройства на шине (v1.26): шаблон, диапазон ID для массового
+               добавления, счётчик опросов; ошибки/итоги — в #slUnitMsg. -->
           <div class="slave-units">
             <div class="sl-ut-head">
               <span class="sl-ut-title" data-i="sl_units_title">Устройства на шине</span>
-              <button id="slUnitAdd" class="mini" data-i="sl_unit_add">+ Устройство</button>
-              <span class="hint" data-i="sl_err_title">error simulator: задержка ответа / молчание / принудительный exception</span>
+              <button type="button" id="slUnitAdd" class="mini" data-i="sl_unit_add">+ Устройство</button>
+              <label class="sl-tpl"><span data-i="sl_unit_template">Шаблон</span>
+                <select id="slUnitTpl">
+                  <option value="ok" data-i="sl_tpl_ok">Здоровый</option>
+                  <option value="silent" data-i="sl_tpl_silent">Молчащий</option>
+                  <option value="exc" data-i="sl_tpl_exc">Exception 02</option>
+                  <option value="slow" data-i="sl_tpl_slow">Медленный 500 мс</option>
+                </select></label>
+              <label class="sl-bulk"><span data-i="sl_unit_range_title">Диапазон ID</span>
+                <input id="slUnitRange" type="text" placeholder="1-8, 10" inputmode="numeric" autocomplete="off" spellcheck="false" /></label>
+              <button type="button" id="slUnitRangeAdd" class="mini" data-i="sl_unit_range_btn">Добавить диапазон</button>
+              <label class="check"><input id="slUnitAutoPoll" type="checkbox" checked /><span data-i="sl_unit_auto_poll">создавать опрос 03 Holding 0×16</span></label>
             </div>
             <table class="sl-ut" id="slUnitTbl">
               <thead>
                 <tr>
                   <th data-i="sl_col_id">ID</th>
-                  <th data-i="sl_col_size">Диапазон (0..N−1)</th>
-                  <th data-i="sl_col_delay">Задержка, мс</th>
                   <th data-i="sl_col_mode">Ошибки</th>
+                  <th data-i="sl_col_delay">Задержка, мс</th>
+                  <th data-i="sl_col_polls">Опросов</th>
+                  <th data-i="sl_col_size">Адресное пространство (0..N−1)</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody id="slUnitRows"></tbody>
             </table>
+            <div id="slUnitMsg" class="sl-msg" role="status" aria-live="polite" hidden></div>
           </div>
           <!-- Диапазоны регистров («опросы слейв») редактируются списком в
                левой панели «Опросы слейва»; ниже — их живые таблицы. -->
@@ -793,10 +808,10 @@
          шага. Фон кликабелен — шаги с действием пользователь делает сам. -->
     <div id="tour" class="tour-overlay" hidden>
       <div id="tourHole" class="tour-hole"></div>
-      <div id="tourCard" class="tour-card">
-        <div class="tour-step" id="tourStep"></div>
+      <div id="tourCard" class="tour-card" role="dialog" aria-modal="false" aria-labelledby="tourTitle" aria-describedby="tourText">
+        <div class="tour-step"><span id="tourStep"></span><span id="tourAlready" class="tour-already" hidden>✓ <span data-i="tour_already">уже выполнено</span></span></div>
         <div class="tour-title" id="tourTitle"></div>
-        <div class="tour-text" id="tourText"></div>
+        <div class="tour-text" id="tourText" aria-live="polite"></div>
         <div class="tour-actions">
           <button id="tourDemo" class="primary mini"><svg class="ic sm"><use href="#i-play"/></svg><span data-i="tour_demo">🚀 Демо-проект</span></button>
           <span class="spacer"></span>
@@ -848,12 +863,13 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js?v=1.25.0"></script>
-    <script src="i18n.js?v=1.25.0"></script>
-    <script src="bits.js?v=1.25.0"></script>
-    <script src="slave-utils.js?v=1.25.0"></script>
-    <script src="trend.js?v=1.25.0"></script>
-    <script src="main.js?v=1.25.0"></script>
+    <script src="vendor/fluent-bundle.js?v=1.26.0"></script>
+    <script src="i18n.js?v=1.26.0"></script>
+    <script src="bits.js?v=1.26.0"></script>
+    <script src="slave-utils.js?v=1.26.0"></script>
+    <script src="trend.js?v=1.26.0"></script>
+    <script src="demo-spec.js?v=1.26.0"></script>
+    <script src="main.js?v=1.26.0"></script>
   
 </body>
 </html>
