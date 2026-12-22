@@ -1,0 +1,13 @@
+[package]
+name = "mb-mcp"
+description = "Read-only MCP stdio server exposing mbSCADA Modbus evidence packs to AI agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mb-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"

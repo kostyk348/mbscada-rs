@@ -7,6 +7,7 @@ members = [
     "crates/mb-engine",
     "crates/mb-mqtt",
     "crates/mb-opc",
+    "crates/mb-mcp",
     "crates/mb-wasm",
     "apps/mbscada/src-tauri",
 ]
@@ -17,11 +18,12 @@ default-members = [
     "crates/mb-engine",
     "crates/mb-mqtt",
     "crates/mb-opc",
+    "crates/mb-mcp",
     "crates/mb-wasm",
 ]
 
 [workspace.package]
-version = "1.26.0"
+version = "1.27.0"
 edition = "2021"
 license = "MIT"
 authors = ["Konstantin"]

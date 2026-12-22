@@ -62,7 +62,7 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 </details>
 
-## ⬇ Download v1.26.0
+## ⬇ Download v1.27.0
 
 Prebuilt installers for every platform — no Rust toolchain needed.
 Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/latest):
@@ -73,6 +73,7 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 | **Linux** x86_64 & aarch64 | `.AppImage` (runs anywhere — already no-install) · `.deb` |
 | **macOS** Apple Silicon | `.dmg` · **portable zip** with the `.app` bundle (Intel Macs: build from source) |
 | **OPC UA bridge** `mb-opc` | `mb-opc-linux-x64 / -arm64` · `mb-opc-windows-x64.exe` · `mb-opc-macos-arm64` (same release page) |
+| **Evidence MCP server** `mb-mcp` | `mb-mcp-linux-x64 / -arm64` · `mb-mcp-windows-x64.exe` · `mb-mcp-macos-arm64` (stdio, read-only — details in [`docs/mcp-evidence.md`](docs/mcp-evidence.md)) |
 
 > Windows: WebView2 is preinstalled on Win10/11. Linux AppImage bundles its own WebKit.
 > Every release is built automatically by GitHub Actions from a `v*` tag — four runners, one commit, all platforms.
@@ -128,6 +129,7 @@ Grab them from [**Releases**](https://github.com/kostyk348/mbscada-rs/releases/l
 - **Keyboard control (v1.14)**: `Ctrl+1…4` tabs, `F5` start/stop polling, `Ctrl+S` / `Ctrl+O` save/open, `Ctrl+K` acknowledge all alarms, `F1` / `?` shortcut help. In the Tables tab `↑ ↓ PgUp PgDn Home End` move the selected row, `← →` jump between tables, `Enter` opens the write modal for the selected row; `Esc` closes any window or menu; alarm cards are reachable with `Tab` (`Enter` — jump to row, `Space` — acknowledge).
 - **All simultaneous alarms in the panel (v1.14)**: when several thresholds of one register are breached at once (e.g. `hi` and `hihi`), the alarm panel lists every one of them as its own card; the table row still blinks and shows only the most important level.
 - **Hot-path & ergonomics audit (v1.25.0)**: engine, simulator and UI hot paths reworked — allocation-free hex frames, monotonic record ids and incremental raw-monitor reads (`raw_since` / `log_errors_since`) instead of a snapshot + HashSet dedup every tick, rows computed outside the engine lock (`Arc<Vec<Rule>>`, per-connection alarm gates), wake-up at the next due poll, `TCP_NODELAY`, blocking slave sockets with a read timeout. UI: single-flight `refresh()`, incremental alarm panel (node, focus and scroll survive), no DOM work for a hidden tables tab, filter dropdowns rebuild only on signature change, floating-table orphans dropped, keyboard navigation covers floating and slave tables (`Ctrl+1…5`), `role=tab` tabs with `aria-selected`. Ergonomics per ISA-101/HPHMI, ISA-18.2 and WCAG 2.2: alarm colour = severity (`hihi`/`lolo` red, `hi`/`lo` amber) and direction in the label, background-pulse blink instead of whole-row opacity, right-aligned Value column, `:focus-visible` ring, `prefers-reduced-motion`, ≥3:1 control borders, AA fixes for the Luna XP theme, `i18n-usage` key test.
+- **AI-agent evidence pack + read-only MCP server (v1.27.0)**: the Diagnostics panel's «Export evidence (JSON)» button (Tauri command `evidence_export`, default `%TEMP%/mbscada-evidence.json`) writes `mbscada.evidence/v1` — devices classified `ok` / `degraded` / `silent` / `exception` / `off` with `last_good_ts`, `age_ms`, `stale`, `ok/err/timeouts/retries/reconnects` counters and machine-readable evidence tags, register rows with `quality` and alarm hits, the exchange log with an explicit `exception` flag, and raw connection/poll stats. A connection-wide `last_error` is attributed only to the device whose own failure is newer than its last success (matching both `conn_id` and connection name). The separate stdio MCP server `mb-mcp` (pure Rust, read-only, no network) exposes five tools — `modbus_devices`, `modbus_snapshot`, `modbus_alarms`, `modbus_exchange_log`, `modbus_comm_stats` — and re-reads the pack on every call. Reproducible scenario `chiller-stale` (units 5/6 ok, 6 `hihi` OVERHEAT, 7 silent, 8 exception 02): `cargo run -p mb-engine --example evidence_scenario -- --out ev.json`, then `mb-mcp --state ev.json`. Schema, classification table and MCP client config: [`docs/mcp-evidence.md`](docs/mcp-evidence.md).
 - **Demo project & tour rewritten, bus-devices ergonomics (v1.26.0)**: the demo is built from a single spec (`ui/demo-spec.js`) with consistent addressing — master reads holding 0×8, the slave answers a 0×8 RW range, the sine generator writes 0..6 while SP (7) stays free for the slider — so the first poll no longer gets exception 02 (`ui/demo.test.cjs` checks coverage, writable, rule/widget addresses and WCAG AA contrast). `demoProject()` replaces the project wholesale in the order stop → apply → slaveStart → startPolling → mimic, reports a failed slave instead of claiming success, and does not drive the tour (it fires `mbscada:demo-done`). The tour opens the needed `<details>`, scrolls targets into view, snapshots `adv()` on step entry (Back no longer jumps forward, ready projects no longer fly through steps), highlights topbar buttons, dims only outside the target, closes on `Esc` and is keyboard-navigable. The first-launch overlay is replaced by a «Where to start» empty state with «🚀 Demo project» and «🎓 Take the tour». Slave simulator: `+ Device` applies a template (Healthy / Silent / Exception 02 / Slow 500 ms) and can create a 03 Holding 0×16 poll, bulk «ID range» add (`1-8, 10`), duplicate row with its polls, rename moves polls, delete asks inline and removes polls, duplicate IDs are rejected with an inline error instead of silently dropping a row, `0` is valid, and a running slave shows «changes not applied» + «Apply». Poll form: Slave ID is a select of bus devices, bounds/overlap validation, form stays open after save. `node --test` 47/47.
 
 ### 🗺 SCADA mode (mimic diagrams)
@@ -167,6 +169,22 @@ mb-opc --project my-plant.json --listen 0.0.0.0:4840
 - CLI: `--listen` takes `host:port`, a bare port (`4840` = 0.0.0.0) or a bare host; a busy port is a clean error before the engine starts, not a crash inside the server.
 - Security policy: `None`/anonymous — keep it on a trusted network.
 - Ships as a standalone binary (`mb-opc-*` in every release) — next to the app or headless on a gateway.
+
+
+### 🔌 MCP evidence server (`mb-mcp`, v1.27.0)
+
+Read-only layer for AI agents: the **“Export evidence (JSON)”** button in the Diagnostics
+panel (Tauri command `evidence_export`) writes an `mbscada.evidence/v1` pack — devices
+(`ok` / `degraded` / `silent` / `exception` / `off`, `last_good_ts`, `stale`,
+`ok/err/timeouts/errors/retries/reconnects` counters), rows with `quality` and alarms,
+the frame exchange log with an explicit `exception` flag and raw statistics. A separate
+stdio MCP server `mb-mcp` (pure Rust, std + serde_json only, no network, no writes)
+serves it to agents through five tools: `modbus_devices`, `modbus_snapshot`,
+`modbus_alarms`, `modbus_exchange_log`, `modbus_comm_stats`. Reproducible “stale Chiller 6”
+scenario (units 5/6 `ok`, 6 `hihi`, 7 `silent`, 8 `exception 02`):
+`cargo run -p mb-engine --example evidence_scenario -- --out ev.json`.
+Schema, tool table and MCP client config: [`docs/mcp-evidence.md`](docs/mcp-evidence.md);
+sample pack: [`docs/examples/evidence-chiller-stale.json`](docs/examples/evidence-chiller-stale.json).
 
 ### 📡 MQTT publishing & on-disk trend archive (v1.9.0)
 

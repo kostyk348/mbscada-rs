@@ -584,3 +584,9 @@ sl-apply-title = перезапустить slave с новыми настрой
 sl-poll-err-bounds = выходит за адресное пространство устройства (0…{ $max })
 sl-poll-err-overlap = пересекается с «{ $name }»
 sl-poll-err-unit = сначала добавьте устройство на шине
+
+# v1.27: read-only evidence pack export for AI agents (mb-mcp)
+ev-export = Экспорт улик (JSON)
+ev-export-title = сохранить пакет улик для AI-агентов (mb-mcp)
+ev-export-done = Улики сохранены: { $path }
+ev-export-err = Не удалось сохранить улики: { $err }

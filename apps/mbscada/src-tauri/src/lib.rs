@@ -1145,6 +1145,33 @@ fn snapshot(state: State<AppState>, slave: State<SlaveState>) -> Snapshot {
     }
 }
 
+/// Write the read-only evidence pack (`mbscada.evidence/v1`) for AI agents
+/// (AssetOpsBench-style triage, `mb-mcp`). Default path: `<temp>/mbscada-evidence.json`.
+/// Returns the absolute path written.
+#[tauri::command]
+fn evidence_export(
+    state: State<AppState>,
+    slave: State<SlaveState>,
+    path: Option<String>,
+) -> Result<String, String> {
+    mon_collect(&state, &slave);
+    let snap = {
+        let g = state.engine.lock().unwrap();
+        match g.as_ref() {
+            Some(e) => e.snapshot(),
+            None => Snapshot::empty(),
+        }
+    };
+    let pack = mb_engine::evidence::evidence_from_snapshot(&snap, None);
+    let json = serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?;
+    let out = match path {
+        Some(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+        _ => std::env::temp_dir().join("mbscada-evidence.json"),
+    };
+    std::fs::write(&out, &json).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn get_config(state: State<AppState>) -> Cfg {
     state.cfg.lock().unwrap().clone()
@@ -1843,6 +1870,7 @@ pub fn run() {
             start,
             stop,
             snapshot,
+            evidence_export,
             get_config,
             write_value,
             write_multi,
