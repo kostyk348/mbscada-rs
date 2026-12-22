@@ -114,6 +114,26 @@ jobs:
           cp "target/release/mb-opc${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
           gh release upload "$TAG" "$NAME" --clobber --repo "$GITHUB_REPOSITORY"
 
+      # Read-only evidence MCP server (mb-mcp): plain cargo binary, attached on
+      # every runner next to mb-opc (v1.27.0+).
+      - name: Upload mb-mcp binary
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo build --release -p mb-mcp
+          TAG="${GITHUB_REF#refs/tags/}"
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64)   NAME=mb-mcp-linux-x64 ;;
+            Linux-ARM64) NAME=mb-mcp-linux-arm64 ;;
+            macOS-ARM64) NAME=mb-mcp-macos-arm64 ;;
+            Windows-X64) NAME=mb-mcp-windows-x64.exe ;;
+            *)           NAME=mb-mcp-unknown ;;
+          esac
+          cp "target/release/mb-mcp${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
+          gh release upload "$TAG" "$NAME" --clobber --repo "$GITHUB_REPOSITORY"
+
       # Browser HMI: mb-engine compiled to wasm32 + the self-contained demo
       # page (glue + base64 wasm inlined). Built on the Linux x64 runner;
       # the zip carries pkg (for embedding) and the ready-to-open demo html.

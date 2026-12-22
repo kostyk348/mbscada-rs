@@ -584,3 +584,9 @@ sl-apply-title = reiniciar o slave com as novas configurações
 sl-poll-err-bounds = fora do espaço de endereços do dispositivo (0…{ $max })
 sl-poll-err-overlap = sobrepõe-se a «{ $name }»
 sl-poll-err-unit = primeiro adicione um dispositivo no barramento
+
+# v1.27: read-only evidence pack export for AI agents (mb-mcp)
+ev-export = Exportar evidências (JSON)
+ev-export-title = salvar o pacote de evidências para agentes de IA (mb-mcp)
+ev-export-done = Evidências salvas: { $path }
+ev-export-err = Não foi possível salvar a evidência: { $err }

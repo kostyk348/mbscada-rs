@@ -14,6 +14,7 @@ pub mod alarm;
 pub mod archive;
 pub mod backoff;
 pub mod coalesce;
+pub mod evidence;
 pub mod export;
 pub mod expr;
 pub mod format;

@@ -2363,7 +2363,19 @@ async function doImport(paths) {
 }
 
 /* ---------------------------------------------------------------- forms -- */
+async function exportEvidence() {
+  if (!hasTauri) { footer(t("csv_only_tauri"), true); return; }
+  try {
+    const path = await invoke("evidence_export", { path: null });
+    footer(t("ev_export_done", { path }));
+  } catch (e) {
+    footer(t("ev_export_err", { err: String(e) }), true);
+  }
+}
+
 function wireForms() {
+  const bev = $("btnEvidence");
+  if (bev) bev.onclick = exportEvidence;
   $("btnStart").onclick = startPolling;
   $("btnStop").onclick = stopPolling;
   $("btnSave").onclick = saveProject;
