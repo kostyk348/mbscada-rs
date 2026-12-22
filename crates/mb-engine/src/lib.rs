@@ -14,6 +14,7 @@ pub mod alarm;
 pub mod archive;
 pub mod backoff;
 pub mod coalesce;
+#[cfg(feature = "native")]
 pub mod evidence;
 pub mod export;
 pub mod expr;
