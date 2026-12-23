@@ -520,6 +520,50 @@
     return lines.join("\n");
   }
 
+  // Attach imported connections' maps to the user's project.  A `.mbmap`
+  // import returns a Connection carrying MbmapMeta.registers (descriptions!),
+  // but polls bind to user connections (host:port match, else first existing;
+  // no connections at all → the imported connection itself is added so the
+  // map and its descriptions exist in the project).  Different map models
+  // never overwrite an existing map: they get a new connection instead.
+  // Returns imported connection id → target project connection id.
+  function bindImported(cfg, res) {
+    var conns = Array.isArray(cfg.connections) ? cfg.connections : (cfg.connections = []);
+    var out = {};
+    var list = (res && res.connections) || [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c || typeof c !== "object") continue;
+      var same = null;
+      for (var j = 0; j < conns.length; j++) {
+        var u = conns[j];
+        if ((u.host || "") === (c.host || "") && Number(u.port || 0) === Number(c.port || 0)) { same = u; break; }
+      }
+      var target = same || conns[0] || null;
+      var cm = normalize(c);
+      var tm = target ? normalize(target.mbmap) : null;
+      if (target && cm && tm && tm.model && cm.model && tm.model !== cm.model) target = null;
+      if (target) {
+        out[c.id] = target.id;
+        if (cm) target.mbmap = JSON.parse(JSON.stringify(c.mbmap));
+      } else {
+        var nc = JSON.parse(JSON.stringify(c));
+        var ids = {};
+        for (var k = 0; k < conns.length; k++) ids[conns[k].id] = 1;
+        var id = nc.id || ("c" + (conns.length + 1));
+        if (ids[id]) {
+          var n = 1;
+          while (ids[id + "_" + n]) n++;
+          id = id + "_" + n;
+          nc.id = id;
+        }
+        conns.push(nc);
+        if (nc.id != null) out[c.id] = nc.id;
+      }
+    }
+    return out;
+  }
+
   return {
     AREAS: AREAS,
     ACCESS: ACCESS,
@@ -545,5 +589,6 @@
     summarize: summarize,
     metaSummary: metaSummary,
     metaText: metaText,
+    bindImported: bindImported,
   };
 });

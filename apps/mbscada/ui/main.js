@@ -2716,12 +2716,14 @@ async function doImport(paths) {
   // соединениям, созданным пользователем. Сначала ищем совпадение по
   // host:port, иначе — первое существующее соединение, иначе — пусто
   // (опрос остаётся без связи, помечаем его в списке).
-  const idMap = {};
+  // mbmap: res.connections несёт Connection.mbmap с registers/description —
+  // привязываем карту к соединению проекта (а без соединений создаём его).
+  const idMap = MU ? MU.bindImported(cfg, res) : {};
   (res.connections || []).forEach((c) => {
     const same = cfg.connections.find(
       (u) => (u.host || "") === (c.host || "") && (u.port || 0) === (c.port || 0)
     );
-    idMap[c.id] = same ? same.id : (cfg.connections[0] ? cfg.connections[0].id : "");
+    if (idMap[c.id] === undefined) idMap[c.id] = same ? same.id : (cfg.connections[0] ? cfg.connections[0].id : "");
   });
   res.polls.forEach((p) => {
     if (idMap[p.conn_id] !== undefined) p.conn_id = idMap[p.conn_id];
