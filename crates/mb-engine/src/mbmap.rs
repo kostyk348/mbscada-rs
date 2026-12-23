@@ -32,7 +32,7 @@
 //!   firmware ranges are skipped and named in the warnings.
 
 use crate::format::Fmt;
-use crate::model::Poll;
+use crate::model::{MbmapPartDoc, MbmapRegisterDoc, Poll};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -68,6 +68,22 @@ pub struct MbmapPolls {
     pub firmware_max: String,
     /// Идентификация от устройства (§4.8), если описана в карте.
     pub identify: Option<crate::model::IdentifySpec>,
+    /// Короткое описание карты (§3).
+    pub description: String,
+    /// Заметки ко всему файлу (§2, §3).
+    pub notes: Vec<String>,
+    /// Сайт производителя (§3).
+    pub vendor_website: String,
+    /// Ревизия содержимого карты (§3.1), ≥ 1.
+    pub revision: Option<u64>,
+    /// Дата ревизии `YYYY-MM-DD` (§3).
+    pub revised: String,
+    /// Свободный текст о прошивке (§3.2).
+    pub firmware: String,
+    /// Откуда взята карта (§3).
+    pub source: String,
+    /// Все регистры файла в порядке `registers[]`, включая пропущенные.
+    pub registers: Vec<MbmapRegisterDoc>,
     pub warnings: Vec<String>,
 }
 
@@ -105,6 +121,8 @@ struct Item {
     /// §4.7 роль регистра: model | firmware | serial.
     role: Option<String>,
     label: String,
+    /// Индекс описания регистра в `MbmapPolls::registers` (порядок файла).
+    doc_index: usize,
 }
 
 fn little(v: Option<&Value>, file: bool) -> bool {
@@ -246,6 +264,77 @@ fn parse_table(t: &serde_json::Map<String, Value>) -> (BTreeMap<String, String>,
     (out, bad)
 }
 
+/// Адрес-целое из JSON (§2.1): число или строка (десятичная / `0x`-hex).
+fn addr_of(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => parse_int_key(s).and_then(|x| i64::try_from(x).ok()),
+        _ => None,
+    }
+}
+
+/// Разрешить ссылку на таблицу подписей (§4.1): имя во `enums` или
+/// встроенный объект. Неизвестное имя/не таблица → пустая карта.
+fn resolve_enum(
+    v: Option<&Value>,
+    named: &HashMap<String, BTreeMap<String, String>>,
+) -> BTreeMap<String, String> {
+    match v {
+        Some(Value::Object(t)) => parse_table(t).0,
+        Some(Value::String(n)) => named.get(n).cloned().unwrap_or_default(),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// Описания `parts[]` (§4.10) для UI: каждое поле части как в файле.
+fn parse_part_docs(
+    parts: Option<&Value>,
+    named: &HashMap<String, BTreeMap<String, String>>,
+) -> Vec<MbmapPartDoc> {
+    let Some(arr) = parts.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(Value::as_object)
+        .map(|po| MbmapPartDoc {
+            name: po
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            offset: po
+                .get("offset")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
+            bit: po
+                .get("bit")
+                .and_then(Value::as_u64)
+                .filter(|v| *v <= u8::MAX as u64)
+                .map(|v| v as u8),
+            bits: po
+                .get("bits")
+                .and_then(Value::as_u64)
+                .filter(|v| *v <= u8::MAX as u64)
+                .map(|v| v as u8),
+            length: po
+                .get("length")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
+            type_name: po
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            description: po
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            enum_labels: resolve_enum(po.get("enum"), named),
+        })
+        .collect()
+}
+
 fn num_of(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).filter(|f| f.is_finite())
 }
@@ -362,6 +451,8 @@ pub fn polls_from_mbmap(
     conn_id: &str,
     first_poll_id: u32,
 ) -> Result<MbmapPolls, String> {
+    // §2: ведущий UTF-8 BOM допускается и игнорируется.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     match root.get("mbmap").and_then(Value::as_i64) {
         Some(2) => {}
@@ -453,30 +544,150 @@ pub fn polls_from_mbmap(
     let firmware_max = text_of("firmware_max");
     let identify = parse_identify(root.get("identify"), &named, &mut warnings);
 
+    // §3 метаданные файла
+    let description = text_of("description");
+    let notes: Vec<String> = root
+        .get("notes")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let vendor_website = text_of("vendor_website");
+    let revision = root
+        .get("revision")
+        .and_then(Value::as_u64)
+        .filter(|r| *r >= 1);
+    let revised = text_of("revised");
+    let firmware = text_of("firmware");
+    let source = text_of("source");
+
     let slave = root
         .get("unit_id")
         .and_then(Value::as_u64)
         .unwrap_or(1)
         .min(255) as u8;
 
+    let mut docs: Vec<MbmapRegisterDoc> = Vec::new();
     for r in regs {
         let name = r
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let mut skip = |why: &'static str| skipped.entry(why).or_default().push(name.clone());
-        let func = match r.get("area").and_then(Value::as_str) {
-            Some("coil") => 1,
-            Some("discrete") => 2,
-            Some("holding") => 3,
-            Some("input") => 4,
+        let area_name = r
+            .get("area")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let raw_addr_int = addr_of(r.get("address"));
+        let doc_func = match area_name.as_str() {
+            "coil" => 1,
+            "discrete" => 2,
+            "holding" => 3,
+            "input" => 4,
+            _ => 0,
+        };
+        let doc_address = raw_addr_int
+            .map(|a| (a - base).clamp(0, u32::MAX as i64) as u32)
+            .unwrap_or(0);
+        let doc_raw_address = raw_addr_int
+            .map(|a| a.clamp(0, u32::MAX as i64) as u32)
+            .unwrap_or(0);
+        let doc_index = docs.len();
+        // Документ регистра строится до разбора и остаётся даже у
+        // пропущенных регистров (imported=false + причина).
+        docs.push(MbmapRegisterDoc {
+            name: name.clone(),
+            group: r
+                .get("group")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            area: area_name.clone(),
+            func: doc_func,
+            address: doc_address,
+            raw_address: doc_raw_address,
+            type_name: r
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("uint16")
+                .to_string(),
+            access: r
+                .get("access")
+                .and_then(Value::as_str)
+                .unwrap_or("R")
+                .to_string(),
+            unit: r
+                .get("unit")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            scale: r.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
+            offset: r
+                .get("offset")
+                .and_then(Value::as_f64)
+                .filter(|o| o.is_finite())
+                .unwrap_or(0.0),
+            length: r
+                .get("length")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
+            bit: r
+                .get("bit")
+                .and_then(Value::as_u64)
+                .filter(|v| *v <= u8::MAX as u64)
+                .map(|v| v as u8),
+            bits: r
+                .get("bits")
+                .and_then(Value::as_u64)
+                .filter(|v| *v <= u8::MAX as u64)
+                .map(|v| v as u8),
+            description: r
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            comment: r
+                .get("comment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            parts: parse_part_docs(r.get("parts"), &named),
+            enum_labels: resolve_enum(r.get("enum"), &named),
+            role: r
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            write_min: num_of(r.get("write_min")),
+            write_max: num_of(r.get("write_max")),
+            firmware_min: r
+                .get("firmware_min")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            firmware_max: r
+                .get("firmware_max")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            imported: false,
+            skip_reason: String::new(),
+        });
+        let mut skip = |why: &'static str| {
+            skipped.entry(why).or_default().push(name.clone());
+            docs[doc_index].skip_reason = why.to_string();
+        };
+        let func = match area_name.as_str() {
+            "coil" => 1,
+            "discrete" => 2,
+            "holding" => 3,
+            "input" => 4,
             _ => {
                 skip("unknown area");
                 continue;
             }
         };
-        let addr = match r.get("address").and_then(Value::as_i64) {
+        let addr = match raw_addr_int {
             Some(a) if (0..=65535).contains(&(a - base)) => (a - base) as u32,
             _ => {
                 skip("address outside 0-65535");
@@ -663,7 +874,16 @@ pub fn polls_from_mbmap(
             reference,
             role,
             label: name,
+            doc_index,
         });
+    }
+
+    // A register is imported when its Item becomes a poll row / bit name.
+    for it in &items {
+        if let Some(d) = docs.get_mut(it.doc_index) {
+            d.imported = true;
+            d.skip_reason.clear();
+        }
     }
 
     // Registers in address order within each area; same-shaped neighbours
@@ -858,6 +1078,14 @@ pub fn polls_from_mbmap(
         firmware_min,
         firmware_max,
         identify,
+        description,
+        notes,
+        vendor_website,
+        revision,
+        revised,
+        firmware,
+        source,
+        registers: docs,
         warnings,
     })
 }
@@ -1238,5 +1466,211 @@ mod tests {
         let m = polls_from_mbmap(doc, "c", 1).unwrap();
         assert_eq!(m.models, vec!["PM5110", "PM5310"]);
         assert_eq!((m.firmware_min.as_str(), m.firmware_max.as_str()), ("1", "2"));
+    }
+
+    #[test]
+    fn register_docs_carry_description_comment_and_base_one_address() {
+        let doc = r#"{"mbmap":2,"address_base":1,"registers":[
+            {"name":"Voltage","group":"Measurements","area":"input","address":1,"type":"float32",
+             "unit":"V","scale":0.1,"offset":0.5,"length":2,"bit":1,"bits":3,
+             "description":"RMS voltage","comment":"line A"},
+            {"name":"State","area":"holding","address":"0x000A","type":"uint16","access":"RW",
+             "write_min":0,"write_max":10,"role":"model","firmware_min":"2.1","firmware_max":"2.3"}
+        ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        assert_eq!(m.registers.len(), 2);
+        let v = &m.registers[0];
+        assert_eq!(v.description, "RMS voltage");
+        assert_eq!(v.comment, "line A");
+        assert_eq!(v.group, "Measurements");
+        assert_eq!((v.func, v.address, v.raw_address), (4, 0, 1));
+        assert_eq!(
+            (v.type_name.as_str(), v.unit.as_str(), v.scale, v.offset),
+            ("float32", "V", 0.1, 0.5)
+        );
+        assert_eq!((v.length, v.bit, v.bits), (Some(2), Some(1), Some(3)));
+        assert!(v.imported);
+        assert_eq!(v.skip_reason, "");
+        // string address 0x000A = 10 with address_base 1 → protocol 9
+        let s = &m.registers[1];
+        assert_eq!((s.address, s.raw_address), (9, 10));
+        assert_eq!(s.access, "RW");
+        assert_eq!(s.role, "model");
+        assert_eq!((s.write_min, s.write_max), (Some(0.0), Some(10.0)));
+        assert_eq!(
+            (s.firmware_min.as_str(), s.firmware_max.as_str()),
+            ("2.1", "2.3")
+        );
+        assert!(s.imported);
+    }
+
+    #[test]
+    fn register_docs_parse_parts_and_enum_labels() {
+        let doc = r#"{"mbmap":2,
+            "enums":{"mode":{"0":"Off","1":"On"}},
+            "registers":[
+                {"name":"Add SMS","area":"holding","address":397,"type":"string","length":5,
+                 "description":"SMS block","comment":"5 regs","enum":"mode",
+                 "parts":[
+                    {"name":"Recipient","offset":0,"length":2,"description":"phone number","enum":"mode"},
+                    {"name":"Text","offset":2,"length":3,"type":"string","description":"message",
+                     "enum":{"0":"A","1":"B"}}
+                 ]}
+            ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let d = &m.registers[0];
+        assert!(d.imported);
+        assert_eq!(d.description, "SMS block");
+        assert_eq!(d.comment, "5 regs");
+        assert_eq!(d.enum_labels.get("0").map(String::as_str), Some("Off"));
+        assert_eq!(d.enum_labels.get("1").map(String::as_str), Some("On"));
+        assert_eq!(d.parts.len(), 2);
+        let p0 = &d.parts[0];
+        assert_eq!(p0.name, "Recipient");
+        assert_eq!((p0.offset, p0.length, p0.bit, p0.bits), (Some(0), Some(2), None, None));
+        assert_eq!(p0.description, "phone number");
+        assert_eq!(p0.type_name, "");
+        assert_eq!(p0.enum_labels.get("1").map(String::as_str), Some("On"));
+        let p1 = &d.parts[1];
+        assert_eq!(p1.name, "Text");
+        assert_eq!((p1.offset, p1.length), (Some(2), Some(3)));
+        assert_eq!((p1.type_name.as_str(), p1.description.as_str()), ("string", "message"));
+        // inline table on a part is resolved too
+        assert_eq!(p1.enum_labels.get("0").map(String::as_str), Some("A"));
+        assert_eq!(p1.enum_labels.get("1").map(String::as_str), Some("B"));
+        // existing poll behavior preserved: rows labelled at part offsets
+        assert_eq!(m.polls[0].labels.get("399").map(String::as_str), Some("Text"));
+    }
+
+    #[test]
+    fn top_level_metadata_is_carried() {
+        let doc = r#"{"mbmap":2,"vendor":"Acme","model":"T-100",
+            "description":"Temp transmitter","notes":["note one","note two"],
+            "vendor_website":"https://acme.example","revision":3,"revised":"2025-01-31",
+            "firmware":"2.x except beta","firmware_min":"2","firmware_max":"3",
+            "source":"manual rev C","models":["T-100","T-101"],
+            "registers":[{"name":"T","area":"holding","address":0,"type":"int16"}]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        assert_eq!(m.description, "Temp transmitter");
+        assert_eq!(m.notes, vec!["note one", "note two"]);
+        assert_eq!(m.vendor_website, "https://acme.example");
+        assert_eq!(m.revision, Some(3));
+        assert_eq!(m.revised, "2025-01-31");
+        assert_eq!(m.firmware, "2.x except beta");
+        assert_eq!(m.source, "manual rev C");
+        assert_eq!(m.models, vec!["T-100", "T-101"]);
+        assert_eq!((m.firmware_min.as_str(), m.firmware_max.as_str()), ("2", "3"));
+        let j = serde_json::to_value(&m).unwrap();
+        assert_eq!(j["description"], "Temp transmitter");
+        assert_eq!(j["revision"], 3);
+        assert_eq!(j["registers"][0]["name"], "T");
+    }
+
+    #[test]
+    fn leading_utf8_bom_is_ignored() {
+        let doc = format!(
+            "\u{feff}{}",
+            r#"{"mbmap":2,"model":"M","registers":[{"name":"T","area":"holding","address":0,"type":"uint16"}]}"#
+        );
+        let m = polls_from_mbmap(&doc, "c", 1).unwrap();
+        assert_eq!(m.model, "M");
+        assert_eq!(m.polls.len(), 1);
+    }
+
+    #[test]
+    fn skipped_register_is_kept_without_import() {
+        let doc = r#"{"mbmap":2,"address_base":1,"registers":[
+            {"name":"Good","area":"holding","address":1,"type":"uint16","description":"ok"},
+            {"name":"Far","area":"holding","address":70000,"type":"uint16","description":"too far"},
+            {"name":"Wide","area":"holding","address":5,"type":"uint16","bit":2,"bits":4,
+             "description":"wide field","comment":"not one bit"}
+        ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        assert_eq!(m.registers.len(), 3);
+        assert!(m.registers[0].imported);
+        assert_eq!((m.registers[0].address, m.registers[0].raw_address), (0, 1));
+        let far = &m.registers[1];
+        assert!(!far.imported);
+        assert_eq!(far.skip_reason, "address outside 0-65535");
+        assert_eq!((far.address, far.raw_address), (69999, 70000));
+        assert_eq!(far.description, "too far");
+        let wide = &m.registers[2];
+        assert!(!wide.imported);
+        assert_eq!(wide.skip_reason, "bit field wider than one bit");
+        assert_eq!((wide.bit, wide.bits), (Some(2), Some(4)));
+        assert_eq!(wide.comment, "not one bit");
+        assert_eq!((wide.address, wide.raw_address), (4, 5));
+        // existing import result is unchanged
+        assert_eq!(m.polls.len(), 1);
+        let all = m.warnings.join("\n");
+        assert!(all.contains("address outside 0-65535): Far"));
+        assert!(all.contains("bit field wider than one bit): Wide"));
+    }
+
+    #[test]
+    fn docs_serialize_roundtrip_and_old_meta_defaults() {
+        use crate::model::MbmapMeta;
+        let doc = r#"{"mbmap":2,"vendor":"Acme","model":"T-100","description":"d",
+            "notes":["n"],"vendor_website":"acme.example","revision":2,"revised":"2026-12-23",
+            "firmware":"2.x","source":"src","firmware_min":"1","firmware_max":"2",
+            "enums":{"e":{"0":"A"}},
+            "registers":[
+                {"name":"R","area":"holding","address":0,"type":"uint16","description":"reg d",
+                 "comment":"c","enum":"e","role":"model","write_min":1,"write_max":9,
+                 "firmware_min":"2","firmware_max":"2.5",
+                 "parts":[{"name":"P","bit":0,"bits":4,"description":"pd","enum":"e"}]}
+            ]}"#;
+        let m = polls_from_mbmap(doc, "c", 1).unwrap();
+        let meta = MbmapMeta {
+            vendor: m.vendor.clone(),
+            model: m.model.clone(),
+            models: m.models.clone(),
+            firmware_min: m.firmware_min.clone(),
+            firmware_max: m.firmware_max.clone(),
+            identify: m.identify.clone(),
+            description: m.description.clone(),
+            notes: m.notes.clone(),
+            vendor_website: m.vendor_website.clone(),
+            revision: m.revision,
+            revised: m.revised.clone(),
+            firmware: m.firmware.clone(),
+            source: m.source.clone(),
+            registers: m.registers.clone(),
+        };
+        let json = serde_json::to_string(&meta).unwrap();
+        let back: MbmapMeta = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, meta);
+        assert_eq!(
+            back.registers[0].parts[0].enum_labels.get("0").map(String::as_str),
+            Some("A")
+        );
+        assert_eq!(back.registers[0].description, "reg d");
+        assert_eq!(back.registers[0].comment, "c");
+        // old MbmapMeta JSON saved before the docs fields still loads
+        let old: MbmapMeta = serde_json::from_str(r#"{"vendor":"V","model":"M"}"#).unwrap();
+        assert_eq!(old.vendor, "V");
+        assert_eq!(old.description, "");
+        assert!(old.notes.is_empty());
+        assert_eq!(old.vendor_website, "");
+        assert_eq!(old.revision, None);
+        assert_eq!(old.revised, "");
+        assert_eq!(old.firmware, "");
+        assert_eq!(old.source, "");
+        assert!(old.registers.is_empty());
+        assert_eq!(old.identify, None);
+        assert_eq!(
+            old,
+            MbmapMeta {
+                vendor: "V".into(),
+                model: "M".into(),
+                ..Default::default()
+            }
+        );
+        // empty new fields are omitted when serializing old-style metadata
+        let out = serde_json::to_value(MbmapMeta::default()).unwrap();
+        assert!(out.get("description").is_none());
+        assert!(out.get("notes").is_none());
+        assert!(out.get("revision").is_none());
+        assert!(out.get("registers").is_none());
     }
 }
