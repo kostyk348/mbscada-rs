@@ -361,6 +361,47 @@ test("index.html: mbmap.js подключён до main.js с ?v=<версия> 
   assert.ok(html.includes('id="modalInfo"'));
 });
 
+test("bindImported: карта .mbmap привязывается к соединению проекта, описания не теряются", () => {
+  const map = {
+    vendor: "Acme", model: "EM-100", description: "Счётчик энергии",
+    registers: [{ name: "Voltage", group: "Measurements", area: "input", func: 4, address: 0,
+      type_name: "float32", access: "R", unit: "V", description: "RMS voltage", imported: true }],
+  };
+  // 1) совпадение host:port — карта ложится на своё соединение
+  const cfg1 = { connections: [{ id: "u1", name: "My", host: "127.0.0.1", port: 502 }] };
+  const res1 = { connections: [{ id: "c1", host: "127.0.0.1", port: 502, mbmap: map }], polls: [] };
+  const id1 = M.bindImported(cfg1, res1);
+  assert.strictEqual(id1.c1, "u1");
+  assert.strictEqual(cfg1.connections.length, 1);
+  assert.strictEqual(M.normalize(cfg1.connections[0]).description, "Счётчик энергии");
+  assert.strictEqual(M.normalize(cfg1.connections[0]).registers[0].description, "RMS voltage");
+  assert.strictEqual(M.docByAddress(cfg1.connections[0], 4, 0).name, "Voltage");
+  // 2) соединений нет — импортированное соединение с картой добавляется
+  const cfg2 = { connections: [] };
+  const id2 = M.bindImported(cfg2, { connections: [{ id: "c1", host: "127.0.0.1", port: 502, mbmap: map }] });
+  assert.strictEqual(id2.c1, "c1");
+  assert.strictEqual(cfg2.connections.length, 1);
+  assert.strictEqual(M.normalize(cfg2.connections[0]).registers.length, 1);
+  // 3) старая карта без registers (проект до v1.28) — реимпорт того же модели обновляет описания
+  const cfg3 = { connections: [{ id: "u1", host: "127.0.0.1", port: 502, mbmap: { vendor: "Acme", model: "EM-100" } }] };
+  M.bindImported(cfg3, { connections: [{ id: "c1", host: "127.0.0.1", port: 502, mbmap: map }] });
+  assert.strictEqual(cfg3.connections.length, 1);
+  assert.strictEqual(M.normalize(cfg3.connections[0]).registers[0].description, "RMS voltage");
+  // 4) карта другой модели не затирает существующую — создаётся новое соединение
+  const cfg4 = { connections: [{ id: "u1", host: "127.0.0.1", port: 502, mbmap: { vendor: "Acme", model: "EM-100", registers: [] } }] };
+  const map2 = Object.assign({}, map, { model: "EM-200" });
+  const id4 = M.bindImported(cfg4, { connections: [{ id: "c1", host: "127.0.0.1", port: 502, mbmap: map2 }] });
+  assert.strictEqual(cfg4.connections.length, 2);
+  assert.notStrictEqual(id4.c1, "u1");
+  assert.strictEqual(cfg4.connections[0].mbmap.model, "EM-100");
+  assert.strictEqual(cfg4.connections.find((c) => c.id === id4.c1).mbmap.model, "EM-200");
+});
+
+test("main.js: doImport привязывает карту через MbmapUi.bindImported", () => {
+  const main = fs.readFileSync(path.join(UI, "main.js"), "utf8");
+  assert.ok(main.includes('MU.bindImported(cfg, res)'), "doImport теряет res.connections.mbmap");
+});
+
 test("main.js: интеграция карты использует MbmapUi и не перестраивает таблицу каждый тик", () => {
   const main = fs.readFileSync(path.join(UI, "main.js"), "utf8");
   assert.ok(main.includes("MbmapUi"), "main.js должен использовать MbmapUi");

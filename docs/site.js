@@ -14,7 +14,7 @@ var DICT = {
     "hero.live": "All local — no cloud, no telemetry",
     "hero.title": "Modbus Poll, reimagined — in pure Rust.",
     "hero.sub": "A clean-room Modbus SCADA: poll TCP & RTU devices into live tables, import real Modbus Poll .mbp/.mbw files byte-exactly, style every row with a 32-branch rule tree, build operator mimics and emulate slave devices — in a single ~6 MB executable.",
-    "hero.cta.dl": "⬇ Download v1.28",
+    "hero.cta.dl": "⬇ Download v1.28.1",
     "hero.cta.gh": "★ View on GitHub",
 
     "stat1": "single executable",
@@ -91,7 +91,7 @@ var DICT = {
     "a.opc": "OPC UA server: headless, for the same project — opc.tcp, quality, coalesced polling, write-back; pure-Rust stack, no OpenSSL.",
     "a.mqtt": "A minimal MQTT 3.1.1 publisher: CONNECT / PUBLISH / PINGREQ, change-only, zero dependencies.",
 
-    "sec.d.title": "Download v1.28.0",
+    "sec.d.title": "Download v1.28.1",
     "sec.d.lead": "Prebuilt installers for every platform — no Rust toolchain needed. Built automatically by GitHub Actions from a v* tag: four runners, one commit, all platforms.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "NSIS installer .exe · .msi — or a portable zip that runs without installing (WebView2 is preinstalled on Win10/11).",
@@ -136,7 +136,7 @@ var DICT = {
     "hero.live": "Всё локально — без облака и телеметрии",
     "hero.title": "Modbus Poll, переосмысленный — на чистом Rust.",
     "hero.sub": "Clean-room SCADA для Modbus: опрос устройств по TCP и RTU в живые таблицы, byte-exact импорт настоящих файлов Modbus Poll (.mbp/.mbw), дерево правил на 32 ветки, операторская мимика и встроенный симулятор slave-устройств — в одном бинарнике ~6 МБ.",
-    "hero.cta.dl": "⬇ Скачать v1.28",
+    "hero.cta.dl": "⬇ Скачать v1.28.1",
     "hero.cta.gh": "★ Смотреть на GitHub",
 
     "stat1": "исполняемый файл",
@@ -213,7 +213,7 @@ var DICT = {
     "a.opc": "Сервер OPC UA: headless для того же проекта — opc.tcp, качество, коалесцированный опрос, обратная запись; чистый Rust без OpenSSL.",
     "a.mqtt": "Минимальный издатель MQTT 3.1.1: CONNECT / PUBLISH / PINGREQ, только изменения, ноль зависимостей.",
 
-    "sec.d.title": "Скачать v1.28.0",
+    "sec.d.title": "Скачать v1.28.1",
     "sec.d.lead": "Готовые установщики под все платформы — тулчейн не нужен. Каждый релиз собирается автоматически GitHub Actions из тега v*: четыре раннера, один коммит, все платформы.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "Установщик NSIS .exe · .msi — или portable zip, который запускается без установки (WebView2 уже в Win10/11).",
