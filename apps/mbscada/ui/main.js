@@ -15,6 +15,8 @@ let guideKey = "";
 const $ = (id) => document.getElementById(id);
 // mbmap register-map helpers (mbmap.js loaded before main.js in index.html).
 const MU = (typeof window !== "undefined" && window.MbmapUi) ? window.MbmapUi : null;
+// UI scale + side panels helpers (ui-shell.js loaded before main.js).
+const SUS = (typeof window !== "undefined" && window.UiShell) ? window.UiShell : null;
 const MAP_AREA_LABEL = {
   coil: "map_area_coil", discrete: "map_area_discrete",
   holding: "map_area_holding", input: "map_area_input",
@@ -813,6 +815,203 @@ async function showAppVersion() {
   if (v) el.textContent = "v" + v;
 }
 
+
+/* ============================ UI scale & side panels (v1.29) ============ */
+// Масштаб применяется нативным зумом WebView (Tauri-команда set_ui_zoom):
+// меняется CSS-viewport, поэтому раскладка пересчитывается штатными
+// media-запросами. Панели можно тянуть за сплиттеры, скрывать кнопками в
+// тулбаре (запоминается в localStorage); на узком окне они выезжают поверх.
+let UI_SCALE = 1;
+let PANEL_PREF = { left: true, right: true };
+let NARROW_OPEN = null;
+let LAST_NARROW = null;
+
+function applyShellLabels() {
+  const ss = $("uiScaleSel");
+  if (ss) ss.setAttribute("aria-label", t("scale_title"));
+  const bl = $("btnPanelLeft");
+  if (bl) bl.setAttribute("aria-label", t("panel_left_title"));
+  const br = $("btnPanelRight");
+  if (br) br.setAttribute("aria-label", t("panel_right_title"));
+}
+
+function paintPanelWidths() {
+  if (!SUS) return;
+  const lay = document.querySelector(".layout");
+  if (!lay || SUS.isNarrow(window.innerWidth)) return;
+  let lw = null, rw = null;
+  try { lw = localStorage.getItem("mbscada.leftW"); rw = localStorage.getItem("mbscada.rightW"); } catch (e) {}
+  const l = SUS.parsePanelWidth("left", lw, window.innerWidth);
+  const r = SUS.parsePanelWidth("right", rw, window.innerWidth);
+  lay.style.setProperty("--left-w", l + "px");
+  lay.style.setProperty("--right-w", r + "px");
+}
+
+function applyPanels() {
+  const lay = document.querySelector(".layout");
+  if (!lay) return;
+  const narrow = SUS ? SUS.isNarrow(window.innerWidth) : window.innerWidth < 980;
+  lay.classList.toggle("narrow", narrow);
+  let l, r;
+  if (narrow) {
+    l = NARROW_OPEN === "left";
+    r = NARROW_OPEN === "right";
+  } else {
+    l = PANEL_PREF.left;
+    r = PANEL_PREF.right;
+  }
+  lay.classList.toggle("hide-left", !l);
+  lay.classList.toggle("hide-right", !r);
+  const bl = $("btnPanelLeft"), br = $("btnPanelRight");
+  if (bl) { bl.classList.toggle("is-on", l); bl.setAttribute("aria-expanded", l ? "true" : "false"); }
+  if (br) { br.classList.toggle("is-on", r); br.setAttribute("aria-expanded", r ? "true" : "false"); }
+}
+
+function togglePanel(side) {
+  const narrow = SUS ? SUS.isNarrow(window.innerWidth) : window.innerWidth < 980;
+  if (narrow) {
+    NARROW_OPEN = NARROW_OPEN === side ? null : side;
+  } else {
+    PANEL_PREF[side] = !PANEL_PREF[side];
+    try { localStorage.setItem(side === "left" ? "mbscada.leftOpen" : "mbscada.rightOpen", PANEL_PREF[side] ? "1" : "0"); } catch (e) {}
+  }
+  applyPanels();
+}
+
+function onShellResize() {
+  if (!SUS) return;
+  const narrow = SUS.isNarrow(window.innerWidth);
+  if (narrow !== LAST_NARROW) {
+    LAST_NARROW = narrow;
+    if (narrow) NARROW_OPEN = null;
+  }
+  if (!narrow) {
+    const lay = document.querySelector(".layout");
+    if (lay) {
+      for (const side of ["left", "right"]) {
+        const key = side === "left" ? "--left-w" : "--right-w";
+        const cur = lay.style.getPropertyValue(key);
+        if (cur) lay.style.setProperty(key, SUS.clampPanelWidth(side, parseFloat(cur), window.innerWidth) + "px");
+      }
+    }
+  }
+  applyPanels();
+}
+
+function initSplitters() {
+  for (const side of ["left", "right"]) {
+    const sp = $(side === "left" ? "splitLeft" : "splitRight");
+    const el = document.querySelector(".side." + side);
+    if (!sp || !el || !SUS) continue;
+    const key = side === "left" ? "--left-w" : "--right-w";
+    const storeKey = side === "left" ? "mbscada.leftW" : "mbscada.rightW";
+    const defW = side === "left" ? SUS.DEFAULT_LEFT : SUS.DEFAULT_RIGHT;
+    const save = () => {
+      try { localStorage.setItem(storeKey, String(Math.round(el.getBoundingClientRect().width))); } catch (e) {}
+    };
+    const setW = (w, persist) => {
+      const lay = document.querySelector(".layout");
+      if (!lay) return;
+      const v = SUS.clampPanelWidth(side, w, window.innerWidth);
+      lay.style.setProperty(key, v + "px");
+      if (persist) { try { localStorage.setItem(storeKey, String(v)); } catch (e) {} }
+    };
+    sp.addEventListener("pointerdown", (ev) => {
+      const lay = document.querySelector(".layout");
+      if (!lay || SUS.isNarrow(window.innerWidth) || (ev.button != null && ev.button !== 0)) return;
+      ev.preventDefault();
+      sp.classList.add("dragging");
+      try { sp.focus({ preventScroll: true }); } catch (e) {}
+      try { if (sp.setPointerCapture) sp.setPointerCapture(ev.pointerId); } catch (e) {}
+      const startX = ev.clientX;
+      const startW = el.getBoundingClientRect().width;
+      const move = (e) => {
+        const raw = side === "left" ? startW + (e.clientX - startX) : startW - (e.clientX - startX);
+        setW(raw, false);
+      };
+      const up = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+        sp.classList.remove("dragging");
+        save();
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    });
+    sp.addEventListener("dblclick", () => { if (!SUS.isNarrow(window.innerWidth)) setW(defW, true); });
+    sp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Home") {
+        ev.preventDefault(); ev.stopPropagation();
+        if (!SUS.isNarrow(window.innerWidth)) setW(defW, true);
+        return;
+      }
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (SUS.isNarrow(window.innerWidth)) return;
+      const cur = el.getBoundingClientRect().width;
+      const sign = (side === "left" ? 1 : -1) * (ev.key === "ArrowRight" ? 1 : -1);
+      setW(cur + sign * 16, true);
+    });
+  }
+}
+
+function setUiScale(s, persist) {
+  if (!SUS) return;
+  UI_SCALE = SUS.clampScale(s);
+  const sel = $("uiScaleSel");
+  if (sel) {
+    const v = String(UI_SCALE);
+    if (sel.value !== v) sel.value = v;
+  }
+  if (persist !== false) {
+    try { localStorage.setItem("mbscada.uiScale", String(UI_SCALE)); } catch (e) {}
+  }
+  if (hasTauri && invoke) {
+    try {
+      const p = invoke("set_ui_zoom", { scale: UI_SCALE });
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* мок/без команды — остаётся только метка */ }
+  }
+  // WebView zoom меняет CSS-viewport и шлёт resize; подстрахуемся для мока.
+  setTimeout(onShellResize, 60);
+}
+
+function stepUiScale(dir) {
+  if (!SUS) return;
+  setUiScale(SUS.stepScale(UI_SCALE, dir));
+  footer(SUS.scaleLabel(UI_SCALE));
+}
+
+function initUiShell() {
+  if (!SUS) return;
+  try { UI_SCALE = SUS.parseScale(localStorage.getItem("mbscada.uiScale"), 1.0); } catch (e) { UI_SCALE = 1.0; }
+  const sel = $("uiScaleSel");
+  if (sel) {
+    sel.value = String(UI_SCALE);
+    if (sel.selectedIndex < 0) { UI_SCALE = 1.0; sel.value = "1"; }
+    sel.onchange = () => setUiScale(SUS.parseScale(sel.value, 1.0));
+  }
+  const bl = $("btnPanelLeft"), br = $("btnPanelRight");
+  if (bl) bl.onclick = () => togglePanel("left");
+  if (br) br.onclick = () => togglePanel("right");
+  try {
+    const lo = localStorage.getItem("mbscada.leftOpen");
+    const ro = localStorage.getItem("mbscada.rightOpen");
+    if (lo != null) PANEL_PREF.left = lo !== "0";
+    if (ro != null) PANEL_PREF.right = ro !== "0";
+  } catch (e) {}
+  applyShellLabels();
+  LAST_NARROW = SUS.isNarrow(window.innerWidth);
+  if (LAST_NARROW) NARROW_OPEN = null;
+  paintPanelWidths();
+  initSplitters();
+  applyPanels();
+  window.addEventListener("resize", onShellResize);
+  setUiScale(UI_SCALE, false);
+}
+
 async function boot() {
   if (!Array.isArray(cfg.computed)) cfg.computed = [];
   if (!cfg.logfile) cfg.logfile = { enabled: false, path: "" };
@@ -828,6 +1027,7 @@ async function boot() {
       window.LANG = ls.value;
       localStorage.setItem("mbscada.lang", ls.value);
       applyLangStatic();
+      applyShellLabels();
       render();
       if ($("mapModal") && !$("mapModal").hidden) {
         const mc = $("mapClose");
@@ -848,6 +1048,7 @@ async function boot() {
   try { await window.i18nLoad(); } catch (e) { console.warn("i18n load:", e); }
   applyLangStatic();
   showAppVersion();
+  initUiShell();
   await refreshPorts();
   wireForms();
   wireMap();
@@ -6030,6 +6231,9 @@ function kbGlobal(ev) {
     if (k === "s") { ev.preventDefault(); const b = $("btnSave"); if (b) b.click(); return; }
     if (k === "o") { ev.preventDefault(); const b = $("btnLoad"); if (b) b.click(); return; }
     if (k === "k") { ev.preventDefault(); const b = $("btnAckAll"); if (b) b.click(); renderAlarms(); return; }
+    if (k === "=" || k === "+" || ev.code === "NumpadAdd") { ev.preventDefault(); stepUiScale(1); return; }
+    if (k === "-" || k === "_" || ev.code === "NumpadSubtract") { ev.preventDefault(); stepUiScale(-1); return; }
+    if (k === "0" || ev.code === "Numpad0") { ev.preventDefault(); setUiScale(1.0); footer(t("scale_title")); return; }
     if (["1", "2", "3", "4", "5"].includes(ev.key)) {
       const v = ["tables", "schema", "slave", "monitor", "scan"][Number(ev.key) - 1];
       const tab = document.querySelector(`.tab[data-view="${v}"]`);

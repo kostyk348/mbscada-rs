@@ -111,7 +111,7 @@ td svg.ic, .item svg.ic, .sub svg.ic, .hint svg.ic { vertical-align: -3px; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .chip .dot.on { background: var(--ok); }
 .chip .dot.err { background: var(--crit); }
-.actions { margin-left: auto; display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+.actions { margin-left: auto; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; row-gap: 4px; justify-content: flex-end; }
 .actions button { padding-left: 8px; padding-right: 8px; }
 .actions .sep { width: 1px; align-self: stretch; margin: 2px 2px; background: var(--line-strong); }
 /* три селекта тулбара: компактнее базовой кнопки, иначе «Импорт папки…»
@@ -169,14 +169,12 @@ option { background: var(--panel); color: var(--text); }
 
 /* --------------------------------------------------------------- layout ---
    панельный каркас: края отделяются линиями, не «плавающими» отступами */
-.layout { display: flex; flex: 1; min-height: 0; }
+.layout { display: flex; flex: 1; min-height: 0; position: relative; }
 .side { background: var(--layer); overflow: auto; padding: 0; flex: none; min-height: 0; }
-.side.left { width: 320px; border-right: 1px solid var(--line); }
-.side.right { width: 292px; border-left: 1px solid var(--line); }
+.side.left { width: var(--left-w, clamp(260px, 22vw, 320px)); }
+.side.right { width: var(--right-w, clamp(240px, 20vw, 292px)); }
 @media (max-width: 1440px) {
-  .side.left { width: 284px; }
-  .side.right { width: 264px; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
 }
 .center { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* вкладки — как в Win11: линия-индикатор снизу, без коробок */
@@ -191,7 +189,7 @@ option { background: var(--panel); color: var(--text); }
 .tab:hover { color: var(--text); background: var(--hover-bg); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); background: none; }
 .view { flex: 1; min-height: 0; overflow: auto; }
-.grid { padding: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+.grid { padding: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: 8px; align-content: start; }
 
 /* --------------------------------------------- панели-секции (сайдбары) ---
@@ -894,3 +892,63 @@ button.danger { color: var(--crit); border-color: var(--crit); }
   .map-box { width: 98vw; max-height: 92vh; }
   .map-doc-grid { grid-template-columns: 1fr; }
 }
+
+
+/* ============ v1.29: масштаб интерфейса, панели и адаптивный каркас ==== */
+/* Верхняя панель: кнопки панелей и селект масштаба — компактные, как иконки. */
+.panel-toggle { padding: 3px 5px; min-width: 26px; height: 24px; justify-content: center; }
+.panel-toggle:not(.is-on) { opacity: 0.55; }
+.panel-toggle:not(.is-on):hover { opacity: 1; }
+.scale-sel { min-width: 64px; max-width: 84px; padding-left: 5px; padding-right: 4px; }
+@media (max-width: 1500px) {
+  .topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .appver { display: none; } /* версия остаётся в установщике/релизе, тулбар компактнее */
+  .actions { gap: 3px; }
+  .actions button { padding-left: 7px; padding-right: 7px; }
+}
+@media (max-width: 1400px) {
+  /* вторичные действия — иконками, подпись остаётся в title (data-it) */
+  .actions button:not(#btnStart):not(#btnStop) span { display: none; }
+  .actions button:not(#btnStart):not(#btnStop) { padding-left: 6px; padding-right: 6px; }
+  .scale-sel { min-width: 58px; max-width: 72px; }
+  .brand { font-size: 13px; }
+}
+
+/* Сплиттеры: 5px зона захвата, линия рисуется ::after — не ломает сетку. */
+.splitter { flex: 0 0 5px; width: 5px; position: relative; z-index: 6; cursor: col-resize;
+  touch-action: none; background: transparent; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 1px;
+  background: var(--line); transition: background .12s ease, width .12s ease, left .12s ease; }
+.splitter:hover::after, .splitter.dragging::after, .splitter:focus-visible::after {
+  left: 1px; width: 3px; background: var(--accent); }
+.splitter:focus-visible { outline: none; }
+.layout.hide-left > .side.left, .layout.hide-left > #splitLeft { display: none !important; }
+.layout.hide-right > .side.right, .layout.hide-right > #splitRight { display: none !important; }
+
+/* Узкое окно / сильный зум: панели — выезжающие поверх центра, центр не сжимается. */
+.layout.narrow > .side { position: absolute; top: 0; bottom: 0; z-index: 25;
+  box-shadow: 0 0 0 1px var(--line-strong), 10px 0 28px rgba(0, 0, 0, 0.5);
+  background: var(--layer); }
+.layout.narrow > .side.left { left: 0; width: min(88vw, var(--left-w, 320px)); }
+.layout.narrow > .side.right { right: 0; width: min(88vw, var(--right-w, 292px));
+  box-shadow: 0 0 0 1px var(--line-strong), -10px 0 28px rgba(0, 0, 0, 0.5); }
+.layout.narrow > .splitter { display: none !important; }
+
+/* Узкие CSS-окна (малый экран или зум 150–200%): плотнее отступы, одна колонка карточек. */
+@media (max-width: 1100px) {
+  .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 6px; padding: 6px; }
+  .card-head { flex-wrap: wrap; row-gap: 4px; }
+  .card-head h2 { max-width: 100%; flex: 1 1 140px; white-space: normal; overflow-wrap: anywhere; }
+  .panel { padding: 8px 10px 10px; }
+}
+@media (max-width: 760px) {
+  .grid { grid-template-columns: 1fr; }
+  .topbar { gap: 5px; padding: 4px 7px; }
+  .chips { flex-basis: 100%; order: 9; overflow-x: auto; }
+  .card-head h2 { flex-basis: 100%; }
+}
+/* Модалки не вылезают за окно при любом масштабе. */
+.modal-box { max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); }
+.modal-box .report-body, .modal-box .map-body { overscroll-behavior: contain; }
+/* Тонкие полосы прокрутки в боковых панелях, чтобы не отнимать ширину. */
+.side { scrollbar-width: thin; }

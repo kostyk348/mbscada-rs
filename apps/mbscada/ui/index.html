@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-app-version="1.28.1">
+<html lang="ru" data-app-version="1.29.0">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,9 +13,9 @@
           (th === "luna" || th === "fluent") ? th : "fluent";
       })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=1.28.1" />
-    <link rel="stylesheet" href="theme.css?v=1.28.1" />
-    <link rel="stylesheet" href="bits.css?v=1.28.1" />
+    <link rel="stylesheet" href="styles.css?v=1.29.0" />
+    <link rel="stylesheet" href="theme.css?v=1.29.0" />
+    <link rel="stylesheet" href="bits.css?v=1.29.0" />
   </head>
   <body>
     <!-- ICONS:BEGIN (Tabler outline 3.34.1, MIT — генерируется scripts/gen_sprite.py) -->
@@ -27,6 +27,16 @@
       <symbol id="i-stop" viewBox="0 0 24 24">
         <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
   <path d="M5 5m0 2a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2z" />
+      </symbol>
+      <symbol id="i-sidebar-left" viewBox="0 0 24 24">
+        <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+        <rect x="3" y="4" width="18" height="16" rx="2"/>
+        <path d="M9 4v16"/>
+      </symbol>
+      <symbol id="i-sidebar-right" viewBox="0 0 24 24">
+        <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+        <rect x="3" y="4" width="18" height="16" rx="2"/>
+        <path d="M15 4v16"/>
       </symbol>
       <symbol id="i-table" viewBox="0 0 24 24">
         <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
@@ -129,6 +139,10 @@
     <header class="topbar">
       <div class="brand">mb<span>SCADA</span></div>
       <span id="appVer" class="appver"></span>
+      <button id="btnPanelLeft" type="button" class="panel-toggle is-on" data-it="panel_left_title"
+        title="Левая панель: показать/скрыть" aria-label="Левая панель: показать/скрыть" aria-expanded="true"><svg class="ic"><use href="#i-sidebar-left"/></svg></button>
+      <button id="btnPanelRight" type="button" class="panel-toggle is-on" data-it="panel_right_title"
+        title="Правая панель: показать/скрыть" aria-label="Правая панель: показать/скрыть" aria-expanded="true"><svg class="ic"><use href="#i-sidebar-right"/></svg></button>
       <div id="connChips" class="chips"></div>
       <select id="langSel" class="addrmode" data-it="lang_title">
         <option value="ru">RU</option>
@@ -145,6 +159,16 @@
         <option value="4x" data-i="addr_4x">как 4x0000</option>
         <option value="4xxxx" data-i="addr_4xxxx">как 40001+</option>
         <option value="base1" data-i="addr_base1">адреса с 1</option>
+      </select>
+      <select id="uiScaleSel" class="addrmode scale-sel" data-it="scale_title" title="Масштаб интерфейса (Ctrl+= / Ctrl+− / Ctrl+0)" aria-label="Масштаб интерфейса">
+        <option value="0.8">80%</option>
+        <option value="0.9">90%</option>
+        <option value="1">100%</option>
+        <option value="1.1">110%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="1.75">175%</option>
+        <option value="2">200%</option>
       </select>
       <div class="actions">
         <button id="btnStart" class="primary" data-it="start_title"><svg class="ic"><use href="#i-play"/></svg><span data-i="start">▶ Старт</span></button>
@@ -476,6 +500,7 @@
           <p class="sub" data-i="ss_hint">Значения сырые, регистры *_SF подписаны рядом: инженерное значение = raw × 10^SF.</p>
         </div>
       </aside>
+      <div class="splitter" id="splitLeft" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина левой панели"></div>
 
       <!-- CENTER: tables / schema -->
       <section class="center">
@@ -710,6 +735,7 @@
       </section>
 
       <!-- RIGHT: alarms + stats + comm log -->
+      <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина правой панели"></div>
       <aside class="side right">
         <div class="panel alarms">
           <h3 class="al-head"><span data-i="p_alarms">Аварии</span> <span id="alarmBadge" class="abadge" hidden>0</span>
@@ -886,6 +912,7 @@
           <li><kbd>Ctrl</kbd>+<kbd>1…5</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор, Сканер</span></li>
           <li><kbd>F5</kbd><span data-i="kb_h_engine">старт / стоп опроса</span></li>
           <li><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd><span data-i="kb_h_save">сохранить / открыть проект</span></li>
+          <li><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd><span data-i="kb_h_scale">масштаб интерфейса: больше / меньше / 100%</span></li>
           <li><kbd>↑</kbd><kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_nav">выбор строки в таблице; ← → — соседняя таблица</span></li>
           <li><kbd>Enter</kbd><span data-i="kb_h_enter">записать значение в выбранную строку</span></li>
           <li><kbd>Ctrl</kbd>+<kbd>K</kbd><span data-i="kb_h_ack">квитировать все аварии</span></li>
@@ -900,14 +927,15 @@
       </div>
     </div>
 
-    <script src="vendor/fluent-bundle.js?v=1.28.1"></script>
-    <script src="i18n.js?v=1.28.1"></script>
-    <script src="bits.js?v=1.28.1"></script>
-    <script src="slave-utils.js?v=1.28.1"></script>
-    <script src="trend.js?v=1.28.1"></script>
-    <script src="mbmap.js?v=1.28.1"></script>
-    <script src="demo-spec.js?v=1.28.1"></script>
-    <script src="main.js?v=1.28.1"></script>
+    <script src="vendor/fluent-bundle.js?v=1.29.0"></script>
+    <script src="i18n.js?v=1.29.0"></script>
+    <script src="bits.js?v=1.29.0"></script>
+    <script src="slave-utils.js?v=1.29.0"></script>
+    <script src="trend.js?v=1.29.0"></script>
+    <script src="mbmap.js?v=1.29.0"></script>
+    <script src="ui-shell.js?v=1.29.0"></script>
+    <script src="demo-spec.js?v=1.29.0"></script>
+    <script src="main.js?v=1.29.0"></script>
   
 </body>
 </html>
