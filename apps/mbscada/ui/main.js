@@ -13,6 +13,13 @@ let editingRule = null;
 let editingCalc = null;
 let guideKey = "";
 const $ = (id) => document.getElementById(id);
+// mbmap register-map helpers (mbmap.js loaded before main.js in index.html).
+const MU = (typeof window !== "undefined" && window.MbmapUi) ? window.MbmapUi : null;
+const MAP_AREA_LABEL = {
+  coil: "map_area_coil", discrete: "map_area_discrete",
+  holding: "map_area_holding", input: "map_area_input",
+};
+const MAP_ACCESS_LABEL = { R: "map_access_ro", W: "map_access_wo", RW: "map_access_rw" };
 
 /* Инлайновые иконки (спрайт в index.html): JS-генерируемый HTML не должен
    пользоваться эмодзи — только те же 16px штриховые SVG, что и в тулбаре. */
@@ -822,6 +829,11 @@ async function boot() {
       localStorage.setItem("mbscada.lang", ls.value);
       applyLangStatic();
       render();
+      if ($("mapModal") && !$("mapModal").hidden) {
+        const mc = $("mapClose");
+        if (mc) mc.setAttribute("aria-label", t("map_close_title"));
+        renderMapModal();
+      }
     };
   }
   const thSel = $("themeSel");
@@ -838,6 +850,7 @@ async function boot() {
   showAppVersion();
   await refreshPorts();
   wireForms();
+  wireMap();
   await loadUiState();
   watchLoadPos();
   tourWire();
@@ -1126,7 +1139,7 @@ function renderChips() {
 
 function renderConnList() {
   const box = $("connList");
-  if (!sigChanged("conns", [window.LANG, cfg.connections.map((c) => [c.id, c.name, describe(c)]), editingConn ? editingConn.id : null])) return;
+  if (!sigChanged("conns", [window.LANG, cfg.connections.map((c) => [c.id, c.name, describe(c), c.mbmap ? 1 : 0]), editingConn ? editingConn.id : null])) return;
   box.innerHTML = "";
   if (!cfg.connections.length) { box.innerHTML = `<div class="empty">${esc(t("add_conn_first"))}</div>`; return; }
   cfg.connections.forEach((c, i) => {
@@ -1135,6 +1148,7 @@ function renderConnList() {
     el.innerHTML = `<span class="grow"><b>${esc(c.name)}</b> <span class="sub">${esc(describe(c))}</span></span>`;
     // Карта mbmap (§9): сверить карту с устройством и паспорт устройства
     if (c.mbmap) {
+      el.appendChild(miniBtn(esc(t("map_btn")), () => openMapModal(c), t("map_open_hint")));
       el.appendChild(miniBtn("✓", () => checkMapConn(c), t("checkmap_hint")));
       el.appendChild(miniBtn("ID", () => identifyConn(c), t("identify_hint")));
     }
@@ -1398,6 +1412,16 @@ function buildGrid(grid) {
     mb.title = t("mbp_hint");
     mb.onclick = () => saveMbp(p.id, p.name);
     head.appendChild(mb);
+    // Карта mbmap: открыть описания регистров этого соединения.
+    if (cn && cn.mbmap) {
+      const mapBtn = document.createElement("button");
+      mapBtn.type = "button";
+      mapBtn.className = "fmtsel mapbtn";
+      mapBtn.textContent = t("map_btn");
+      mapBtn.title = t("map_open_hint");
+      mapBtn.onclick = (e) => { e.stopPropagation(); openMapModal(cn); };
+      head.appendChild(mapBtn);
+    }
     card.appendChild(head);
 
     const table = document.createElement("table");
@@ -1405,6 +1429,10 @@ function buildGrid(grid) {
     table.innerHTML = `<thead><tr><th>${t("th_addr")}</th><th>${t("th_name")}</th><th>${t("th_value")}</th><th>${t("th_trend")}</th><th>${t("th_unit")}</th><th>${t("th_quality")}</th><th>${t("th_alarm")}</th></tr></thead>`;
     const tb = document.createElement("tbody");
     const rows = (p.rows && p.rows.length) ? p.rows : synthRows(cfgP);
+    // Карта mbmap соединения — один раз на карточку (не на каждый тик).
+    const mapData = cn && MU ? MU.normalize(cn) : null;
+    const mapRegs = mapData ? mapData.registers : null;
+    const rowFunc = p.func != null ? p.func : cfgP.func;
     const rec = { stat: head.querySelector(".stat"), rows: new Map(), data: new Map(), cells: new Map() };
     for (const r of rows) {
       const rowKey = p.id + ":" + r.addr;
@@ -1422,7 +1450,10 @@ function buildGrid(grid) {
       tr.innerHTML = `<td class="mono">${r.disp_addr}</td><td><span class="nm">${esc(r.name)}</span></td>
         <td class="mono"><b>${esc(rowDispText(cfgP, r, mode))}</b></td><td>${spark}</td><td>${esc(r.unit)}</td>
         <td class="${r.quality}">${r.quality}</td><td class="${alCls}">${alarm}</td>`;
-      tr.title = t("row_write_hint");
+      // Описание регистра из mbmap: подсказка + кнопка «ⓘ» в ячейке имени.
+      const doc = mapRegs ? MU.docByAddress(mapRegs, rowFunc, r.addr) : null;
+      const docTip = doc ? [doc.description, doc.comment].filter(Boolean).join(" — ") : "";
+      tr.title = docTip ? t("row_write_hint") + "\n" + docTip : t("row_write_hint");
       tr.onclick = () => writeRow(p, r);
       // Тренд: двойной клик по строке или клик по ячейке спарклайна.
       tr.children[3].title = t("trend_open_hint");
@@ -1430,9 +1461,22 @@ function buildGrid(grid) {
       tr.ondblclick = (ev) => { if (!ev.target.closest(".bitstrip")) openTrend(p, r); };
       // Подпись и цвет строки: двойной клик по имени — переименовать,
       // ПКМ по имени — имя + цвет (отзыв v1.10).
-      tr.children[1].title = t("row_edit_hint");
+      tr.children[1].title = docTip ? t("row_edit_hint") + "\n" + docTip : t("row_edit_hint");
       tr.children[1].ondblclick = (ev) => { ev.stopPropagation(); rowRename(p, r); };
       tr.children[1].oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); rowMenuShow(ev, p, r); };
+      if (doc) {
+        const info = document.createElement("button");
+        info.type = "button";
+        info.className = "row-info";
+        info.textContent = "\u24d8";
+        info.title = t("row_info_hint") + (docTip ? "\n" + docTip : "");
+        info.setAttribute("aria-label", tfmt("row_info_label", { name: r.name }));
+        info.onclick = (ev) => { ev.stopPropagation(); openMapModal(cn, { doc: doc, pollId: p.id, addr: r.addr }); };
+        info.ondblclick = (ev) => ev.stopPropagation();
+        info.oncontextmenu = (ev) => ev.stopPropagation();
+        info.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") ev.stopPropagation(); };
+        tr.children[1].appendChild(info);
+      }
       // ПКМ по значению — цикл dec → hex → bin для этой ячейки.
       tr.children[2].title = t("disp_hint");
       tr.children[2].oncontextmenu = (ev) => { ev.preventDefault(); cycleRowDisp(p.id, r.addr); };
@@ -2099,6 +2143,11 @@ async function writeRow(poll, row) {
   const enums = cfgP.enums || {};
   const enumKeys = Object.keys(enums);
   const enumOk = enumKeys.length > 0 && !isBits && is16Fmt(fmt);
+  // Карта mbmap: описание/доступ/ед./пределы под заголовком окна записи.
+  const wconn = cfg.connections.find((c) => c.id === (poll.conn_id != null ? poll.conn_id : cfgP.conn_id));
+  const wdoc = MU && wconn && wconn.mbmap
+    ? MU.docByAddress(wconn, poll.func != null ? poll.func : cfgP.func, row.addr)
+    : null;
   openValueModal(
     tfmt("write_title", { func: FUNC[poll.func] || poll.func, addr: row.disp_addr, name: row.name, cur }) + " [" + (FMTL[fmt] || fmt) + "]",
     enumOk ? enumCurrentKey(enums, row, fmt) : cur,
@@ -2134,7 +2183,8 @@ async function writeRow(poll, row) {
     enumOk ? enumKeys
       .sort((a, b) => Number(a) - Number(b))
       .map((k) => ({ v: k, label: `${enums[k]} (${k})` }))
-    : null
+    : null,
+    wdoc ? mapDocSummaryHTML(wdoc) : ""
   );
 }
 
@@ -2176,11 +2226,16 @@ function limitHint(cfgP, val) {
   return null;
 }
 
-function openValueModal(title, value, cb, okLabel, options) {
+function openValueModal(title, value, cb, okLabel, options, infoHTML) {
   const m = $("modal"), inp = $("modalInput"), okBtn = $("modalOk"), sel = $("modalSelect");
+  const info = $("modalInfo");
   const prevOk = okBtn.textContent;
   if (okLabel) okBtn.textContent = okLabel;
   $("modalTitle").textContent = title;
+  if (info) {
+    info.innerHTML = infoHTML || "";
+    info.hidden = !infoHTML;
+  }
   const useSelect = Array.isArray(options) && options.length > 0;
   inp.hidden = useSelect;
   sel.hidden = !useSelect;
@@ -2200,6 +2255,7 @@ function openValueModal(title, value, cb, okLabel, options) {
     $("modalCancel").onclick = null;
     inp.onkeydown = null;
     sel.onkeydown = null;
+    if (info) { info.innerHTML = ""; info.hidden = true; }
     if (okPressed) cb(useSelect ? sel.value : inp.value);
   };
   okBtn.onclick = () => done(true);
@@ -2210,17 +2266,360 @@ function openValueModal(title, value, cb, okLabel, options) {
   };
 }
 
+/* ============================================ mbmap register-map browser -- */
+const MAPV = { conn: null, focusDoc: null, focusDone: false, prevFocus: null };
+
+function mapAreaLabel(a) {
+  const k = MAP_AREA_LABEL[a];
+  return k ? t(k) : (a || "");
+}
+
+function mapAccessLabel(a) {
+  const k = MAP_ACCESS_LABEL[a];
+  return k ? t(k) : (a || "");
+}
+
+function mapDocKey(doc) {
+  return (doc && doc.name || "") + "|" +
+    (doc && doc.address != null ? doc.address : "") + "|" +
+    (doc && doc.raw_address != null ? doc.raw_address : "");
+}
+
+function mapAddrText(doc) {
+  if (!doc) return "";
+  if (doc.raw_address != null && doc.address != null) {
+    return tfmt("map_addr_raw_proto", { raw: doc.raw_address, proto: doc.address });
+  }
+  if (doc.address != null) return tfmt("map_addr_proto", { proto: doc.address });
+  if (doc.raw_address != null) return tfmt("map_addr_raw", { raw: doc.raw_address });
+  return "";
+}
+
+function mapWriteText(doc) {
+  if (!doc) return "";
+  if (doc.write_min != null && doc.write_max != null) {
+    return tfmt("map_write_bounds", { min: doc.write_min, max: doc.write_max });
+  }
+  if (doc.write_min != null) return tfmt("map_write_min", { min: doc.write_min });
+  if (doc.write_max != null) return tfmt("map_write_max", { max: doc.write_max });
+  return "";
+}
+
+function mapMetaItem(label, value) {
+  if (value == null || String(value) === "") return "";
+  return `<div class="map-meta-item"><span class="map-k">${esc(label)}</span><span class="map-v">${esc(value)}</span></div>`;
+}
+
+// Compact passport header for the map modal and the report modal.
+function mapMetaHTML(conn, compact) {
+  const m = MU ? MU.normalize(conn) : null;
+  if (!m) return "";
+  const items = [];
+  const vm = [m.vendor, m.model].filter(Boolean).join(" ");
+  if (vm) items.push(mapMetaItem(t("map_meta_vendor_model"), vm));
+  if (m.models.length) items.push(mapMetaItem(t("map_meta_models"), m.models.join(", ")));
+  if (m.revision != null) items.push(mapMetaItem(t("map_meta_revision"), m.revision));
+  if (m.revised) items.push(mapMetaItem(t("map_meta_revised"), m.revised));
+  if (m.firmware) items.push(mapMetaItem(t("map_meta_firmware"), m.firmware));
+  if (m.firmware_min || m.firmware_max) {
+    items.push(mapMetaItem(t("map_meta_firmware_range"),
+      (m.firmware_min || "?") + "\u2026" + (m.firmware_max || "?")));
+  }
+  if (!compact && m.source) items.push(mapMetaItem(t("map_meta_source"), m.source));
+  if (!compact && m.vendor_website) items.push(mapMetaItem(t("map_meta_website"), m.vendor_website));
+  if (!compact && m.identify) {
+    const id = m.identify;
+    const fn = id.function != null ? id.function : "?";
+    const n = Array.isArray(id.fields) ? id.fields.length : 0;
+    items.push(mapMetaItem(t("map_meta_identify"), tfmt("map_meta_identify_val", { func: fn, n })));
+  }
+  let html = "";
+  if (items.length) html += `<div class="map-meta-grid">${items.join("")}</div>`;
+  if (m.description) {
+    html += `<div class="map-meta-desc"><span class="map-k">${esc(t("map_meta_desc"))}</span><div>${esc(m.description)}</div></div>`;
+  }
+  if (m.notes.length) {
+    html += `<div class="map-notes-wrap"><span class="map-k">${esc(t("map_meta_notes"))}</span><ul class="map-notes">` +
+      m.notes.map((n) => `<li>${esc(n)}</li>`).join("") + `</ul></div>`;
+  }
+  if (!html) html = `<div class="empty">${esc(t("map_meta_none"))}</div>`;
+  return html;
+}
+
+// Compact description/access/unit/limits block shown inside the write modal.
+function mapDocSummaryHTML(doc) {
+  if (!doc) return "";
+  const chips = [];
+  if (doc.access) {
+    chips.push(`<span class="map-info-chip">${esc(t("map_field_access"))}: ${esc(mapAccessLabel(doc.access))}</span>`);
+  }
+  if (doc.unit) {
+    chips.push(`<span class="map-info-chip">${esc(t("map_field_unit"))}: ${esc(doc.unit)}</span>`);
+  }
+  const wr = mapWriteText(doc);
+  if (wr) chips.push(`<span class="map-info-chip">${esc(wr)}</span>`);
+  else if (doc.access && doc.access.indexOf("W") >= 0) {
+    chips.push(`<span class="map-info-chip">${esc(t("map_write_none"))}</span>`);
+  }
+  let h = "";
+  if (chips.length) h += `<div class="map-info-chips">${chips.join("")}</div>`;
+  if (doc.description) {
+    h += `<div class="map-info-line"><span class="map-k">${esc(t("map_field_desc"))}</span> ${esc(doc.description)}</div>`;
+  }
+  if (doc.comment) {
+    h += `<div class="map-info-line"><span class="map-k">${esc(t("map_field_comment"))}</span> ${esc(doc.comment)}</div>`;
+  }
+  return h;
+}
+
+function mapEnumKeys(labels) {
+  const keys = labels ? Object.keys(labels) : [];
+  return keys.sort((a, b) => {
+    const na = Number(a), nb = Number(b);
+    return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : (a < b ? -1 : a > b ? 1 : 0);
+  });
+}
+
+function mapPartHTML(p) {
+  const meta = [];
+  if (p.offset != null) meta.push(tfmt("map_part_offset", { off: p.offset }));
+  if (p.bit != null) meta.push(tfmt("map_part_bit", { bit: p.bit }));
+  if (p.bits != null) meta.push(tfmt("map_part_bits", { bits: p.bits }));
+  if (p.length != null) meta.push(tfmt("map_part_len", { len: p.length }));
+  if (p.type_name) meta.push(p.type_name);
+  const en = MU.enumText(p.enum_labels);
+  return `<li><b>${esc(p.name || t("map_unnamed"))}</b>` +
+    (meta.length ? ` <span class="map-part-meta">${esc(meta.join(" \u00b7 "))}</span>` : "") +
+    (p.description ? `<div class="map-part-desc">${esc(p.description)}</div>` : "") +
+    (en ? `<div class="map-enum-line">${esc(t("map_field_enums"))}: ${esc(en)}</div>` : "") +
+    `</li>`;
+}
+
+function mapDocHTML(doc) {
+  const access = doc.access || "";
+  const area = doc.area || (MU.AREA_BY_FUNC && doc.func != null ? MU.AREA_BY_FUNC[doc.func] : "") || "";
+  let areaTxt = area ? mapAreaLabel(area) : "";
+  if (!areaTxt && doc.func != null) areaTxt = "FC " + String(doc.func).padStart(2, "0");
+  const dims = [];
+  if (doc.length != null) dims.push(tfmt("map_part_len", { len: doc.length }));
+  if (doc.bit != null) dims.push(tfmt("map_part_bit", { bit: doc.bit }));
+  if (doc.bits != null) dims.push(tfmt("map_part_bits", { bits: doc.bits }));
+  const typeTxt = [doc.type_name, dims.join(" \u00b7 ")].filter(Boolean).join(" \u00b7 ");
+  const fwTxt = (doc.firmware_min || doc.firmware_max)
+    ? (doc.firmware_min || "?") + "\u2026" + (doc.firmware_max || "?") : "";
+  const skipped = doc.imported === false;
+  const rows = [
+    mapKv(t("map_field_addr"), mapAddrText(doc)),
+    mapKv(t("map_field_type"), typeTxt),
+    mapKv(t("map_field_access"), mapAccessLabel(access)),
+    mapKv(t("map_field_unit"), doc.unit),
+    mapKv(t("map_field_scale"), doc.scale != null ? String(doc.scale) : ""),
+    mapKv(t("map_field_offset"), doc.offset != null ? String(doc.offset) : ""),
+    mapKv(t("map_field_write"), mapWriteText(doc)),
+    mapKv(t("map_field_role"), doc.role),
+    mapKv(t("map_field_fw"), fwTxt),
+    skipped ? mapKv(t("map_field_skip"), doc.skip_reason || t("map_skipped")) : "",
+  ].filter(Boolean).join("");
+  const desc = doc.description
+    ? `<div class="map-doc-desc"><span class="map-k">${esc(t("map_field_desc"))}</span><div>${esc(doc.description)}</div></div>`
+    : "";
+  const comment = doc.comment
+    ? `<div class="map-doc-comment"><span class="map-k">${esc(t("map_field_comment"))}</span><div>${esc(doc.comment)}</div></div>`
+    : "";
+  const parts = doc.parts && doc.parts.length
+    ? `<div class="map-parts-wrap"><div class="map-subhead">${esc(t("map_field_parts"))} <span class="map-group-count">${doc.parts.length}</span></div><ul class="map-parts">${doc.parts.map(mapPartHTML).join("")}</ul></div>`
+    : "";
+  const enumKeys = mapEnumKeys(doc.enum_labels);
+  const enums = enumKeys.length
+    ? `<div class="map-enums-wrap"><div class="map-subhead">${esc(t("map_field_enums"))} <span class="map-group-count">${enumKeys.length}</span></div><ul class="map-enums">${enumKeys.map((k) => `<li><code>${esc(k)}</code> <span>${esc(doc.enum_labels[k])}</span></li>`).join("")}</ul></div>`
+    : "";
+  const label = (doc.name || t("map_unnamed")) + (doc.description ? " \u2014 " + doc.description : "");
+  return `<article class="map-doc${skipped ? " is-skipped" : ""}" tabindex="0" role="group" data-key="${esc(mapDocKey(doc))}" aria-label="${esc(label)}">
+    <div class="map-doc-head">
+      <b class="map-doc-name">${esc(doc.name || t("map_unnamed"))}</b>
+      ${access ? `<span class="map-badge acc-${esc(access.toLowerCase())}" title="${esc(mapAccessLabel(access))}">${esc(access)}</span>` : ""}
+      ${areaTxt ? `<span class="map-badge area">${esc(areaTxt)}</span>` : ""}
+      ${skipped ? `<span class="map-badge skip">${esc(t("map_skipped"))}</span>` : ""}
+    </div>
+    <div class="map-doc-grid">${rows}</div>
+    ${desc}${comment}${parts}${enums}
+  </article>`;
+}
+
+function mapKv(label, value) {
+  if (value == null || String(value) === "") return "";
+  return `<div class="map-kv"><span class="map-k">${esc(label)}</span><span class="map-v">${esc(value)}</span></div>`;
+}
+
+function fillMapGroups(m) {
+  const sel = $("mapGroup");
+  if (!sel || !MU) return;
+  const cur = sel.value;
+  const groups = MU.groupDocs(m.registers).map((g) => g.group).filter(Boolean);
+  sel.innerHTML = `<option value="">${esc(t("map_all"))}</option>` +
+    groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
+  sel.value = groups.indexOf(cur) >= 0 ? cur : "";
+}
+
+function renderMapModal() {
+  if (!MAPV.conn || !MU) return;
+  const m = MU.normalize(MAPV.conn);
+  if (!m) return;
+  const title = $("mapTitle");
+  if (title) title.textContent = t("map_title") + " \u2014 " + (MAPV.conn.name || "");
+  const meta = $("mapMeta");
+  if (meta) meta.innerHTML = mapMetaHTML(MAPV.conn, false);
+  const all = m.registers;
+  const filters = {
+    group: $("mapGroup") ? $("mapGroup").value : "",
+    area: $("mapArea") ? $("mapArea").value : "",
+    access: $("mapAccess") ? $("mapAccess").value : "",
+  };
+  const found = MU.searchDocs(all, $("mapSearch") ? $("mapSearch").value : "", filters);
+  const skipped = all.filter((d) => d.imported === false).length;
+  const count = $("mapCount");
+  if (count) {
+    count.textContent = tfmt("map_count", { shown: found.length, total: all.length }) +
+      (skipped ? " \u00b7 " + tfmt("map_count_skip", { n: skipped }) : "");
+  }
+  const body = $("mapBody");
+  if (!body) return;
+  if (!all.length) {
+    body.innerHTML = `<div class="map-empty">${esc(t("map_empty"))}</div>`;
+    return;
+  }
+  if (!found.length) {
+    body.innerHTML = `<div class="map-empty">${esc(t("map_no_results"))}</div>`;
+    return;
+  }
+  const groups = MU.groupDocs(found);
+  body.innerHTML = groups.map((g) =>
+    `<section class="map-group"><h4 class="map-group-head"><span>${esc(g.group || t("map_ungrouped"))}</span><span class="map-group-count">${g.count}</span></h4>${g.docs.map(mapDocHTML).join("")}</section>`
+  ).join("");
+  if (MAPV.focusDoc && !MAPV.focusDone) {
+    const key = mapDocKey(MAPV.focusDoc);
+    const el = Array.from(body.querySelectorAll(".map-doc")).find((x) => x.dataset.key === key);
+    if (el) {
+      MAPV.focusDone = true;
+      el.classList.add("map-doc-focus");
+      try { el.scrollIntoView({ block: "center" }); } catch (e) { /* ignore */ }
+      setTimeout(() => { try { el.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
+    }
+  }
+}
+
+function openMapModal(conn, opts) {
+  if (!MU) { footer(t("map_no_map"), true); return; }
+  const m = MU.normalize(conn);
+  if (!m) { footer(t("map_no_map"), true); return; }
+  const modal = $("mapModal");
+  if (!modal) return;
+  MAPV.conn = conn;
+  MAPV.focusDoc = opts && opts.doc ? opts.doc : null;
+  MAPV.focusDone = false;
+  MAPV.prevFocus = document.activeElement && document.activeElement.focus ? document.activeElement : null;
+  fillMapGroups(m);
+  const search = $("mapSearch");
+  if (search) search.value = MAPV.focusDoc && MAPV.focusDoc.name ? MAPV.focusDoc.name : "";
+  const area = $("mapArea"); if (area) area.value = "";
+  const acc = $("mapAccess"); if (acc) acc.value = "";
+  const grp = $("mapGroup"); if (grp) grp.value = "";
+  const closeBtn = $("mapClose");
+  if (closeBtn) closeBtn.setAttribute("aria-label", t("map_close_title"));
+  renderMapModal();
+  modal.hidden = false;
+  if (!MAPV.focusDoc) {
+    setTimeout(() => {
+      const s = $("mapSearch");
+      if (s) { s.focus(); if (s.select) s.select(); }
+    }, 0);
+  }
+}
+
+function closeMapModal() {
+  const m = $("mapModal");
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  MAPV.conn = null;
+  MAPV.focusDoc = null;
+  MAPV.focusDone = false;
+  const p = MAPV.prevFocus;
+  MAPV.prevFocus = null;
+  if (p && p.focus && document.documentElement && document.documentElement.contains(p)) {
+    try { p.focus(); } catch (e) { /* ignore */ }
+  }
+}
+
+function wireMap() {
+  const close = $("mapClose");
+  if (close) {
+    close.onclick = closeMapModal;
+    close.setAttribute("aria-label", t("map_close_title"));
+  }
+  const ok = $("mapOk");
+  if (ok) ok.onclick = closeMapModal;
+  const modal = $("mapModal");
+  if (modal) modal.onclick = (e) => { if (e.target === modal) closeMapModal(); };
+  const search = $("mapSearch");
+  if (search) search.oninput = () => { MAPV.focusDone = true; renderMapModal(); };
+  for (const id of ["mapGroup", "mapArea", "mapAccess"]) {
+    const el = $(id);
+    if (el) el.onchange = () => { MAPV.focusDone = true; renderMapModal(); };
+  }
+}
+
 /* Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9). */
-function showReport(title, rows) {
+function showReport(title, rows, opts) {
   const m = $("reportModal"), body = $("reportBody");
+  const mconn = opts && opts.conn ? opts.conn : null;
   $("reportTitle").textContent = title;
+  const metaBox = $("reportMeta");
+  if (metaBox) {
+    const mh = mconn ? mapMetaHTML(mconn, true) : "";
+    metaBox.innerHTML = mh ? `<div class="report-meta-title">${esc(t("rep_meta"))}</div>${mh}` : "";
+    metaBox.hidden = !mh;
+  }
   const CLS = { match: "ok", info: "info", mismatch: "bad", failed: "bad", unknown: "dim" };
   body.innerHTML = rows && rows.length
     ? `<table class="regtable report"><thead><tr><th>${esc(t("rep_outcome"))}</th><th>${esc(t("rep_name"))}</th><th>${esc(t("rep_expected"))}</th><th>${esc(t("rep_got"))}</th></tr></thead><tbody>`
-      + rows.map((r) => `<tr class="${CLS[r.outcome] || "dim"}"><td>${esc(r.outcome)}</td><td>${esc(r.name)} <span class="sub">${esc(r.kind)} · ${esc(r.at)}</span></td><td>${esc(r.expected)}</td><td class="mono">${esc(r.got)}</td></tr>`).join("")
+      + rows.map((r) => {
+        const doc = mconn ? reportDocForRow(mconn, r) : null;
+        const dtext = doc ? [doc.description, doc.comment].filter(Boolean).join(" \u2014 ") : "";
+        return `<tr class="${CLS[r.outcome] || "dim"}"><td>${esc(r.outcome)}</td>` +
+          `<td>${esc(r.name)} <span class="sub">${esc(r.kind)} \u00b7 ${esc(r.at)}</span>` +
+          (dtext ? `<div class="report-doc-desc">${esc(dtext)}</div>` : "") +
+          `</td><td>${esc(r.expected)}</td><td class="mono">${esc(r.got)}</td></tr>`;
+      }).join("")
       + "</tbody></table>"
     : `<div class="empty">${esc(t("rep_empty"))}</div>`;
   m.hidden = false;
+}
+
+// Report rows name a register by name and/or address; map them back to the
+// register doc so the description shows up next to the check result.
+function reportDocForRow(conn, r) {
+  if (!MU || !conn || !conn.mbmap || !r) return null;
+  if (r.name) {
+    const byName = MU.docByName(conn, r.name);
+    if (byName) return byName;
+  }
+  const at = String(r.at != null ? r.at : "");
+  const num = at.match(/\d+/);
+  if (num) {
+    const a = Number(num[0]);
+    if (Number.isFinite(a) && a >= 0 && a <= 65535) {
+      const f = Number(r.func);
+      if (f >= 1 && f <= 4) {
+        const d = MU.docByAddress(conn, f, a);
+        if (d) return d;
+      }
+      for (const ff of [3, 4, 1, 2]) {
+        const d = MU.docByAddress(conn, ff, a);
+        if (d) return d;
+      }
+    }
+  }
+  return null;
 }
 
 async function checkMapConn(c) {
@@ -2229,7 +2628,7 @@ async function checkMapConn(c) {
   try {
     const polls = cfg.polls.filter((p) => p.conn_id === c.id);
     const res = await invoke("check_map", { conn: c, polls });
-    showReport(t("checkmap_title") + " — " + c.name, res);
+    showReport(t("checkmap_title") + " — " + c.name, res, { conn: c });
   } catch (e) { footer(String(e), true); }
 }
 
@@ -2237,7 +2636,7 @@ async function identifyConn(c) {
   if (!hasTauri) { footer(t("write_only_app"), true); return; }
   try {
     const res = await invoke("identify_device", { conn: c });
-    showReport(t("identify_title") + " — " + c.name, res);
+    showReport(t("identify_title") + " — " + c.name, res, { conn: c });
   } catch (e) { footer(String(e), true); }
 }
 
@@ -5521,7 +5920,7 @@ function bindScanner() {
 const KB = { sel: null };
 
 function kbModalOpen() {
-  for (const id of ["helpModal", "wmodal", "modal", "trendModal", "reportModal"]) {
+  for (const id of ["helpModal", "wmodal", "modal", "trendModal", "reportModal", "mapModal"]) {
     const m = $(id);
     if (m && !m.hidden) return true;
   }
@@ -5532,6 +5931,7 @@ function kbModalOpen() {
 function kbEsc() {
   const rm = document.getElementById("rowMenu");
   if (rm) { rm.remove(); return true; }
+  const mm = $("mapModal"); if (mm && !mm.hidden) { closeMapModal(); return true; }
   const help = $("helpModal"); if (help && !help.hidden) { help.hidden = true; return true; }
   const rep0 = $("reportModal"); if (rep0 && !rep0.hidden) { rep0.hidden = true; return true; }
   const wm = $("wmodal"); if (wm && !wm.hidden) { const c = $("wmodalCancel"); if (c) c.click(); return true; }
@@ -5643,6 +6043,8 @@ function kbGlobal(ev) {
     if (ev.key === "ArrowLeft") { ev.preventDefault(); tourPrev(); return; }
   }
   if (inField) return; // в полях — своё поведение (стрелки/Backspace)
+  // Кнопка/ссылка внутри таблицы: Enter/Space активируют её, а не строку.
+  if ((ev.key === "Enter" || ev.key === " ") && tgt.closest && tgt.closest("button, a")) return;
   const tabEl = document.querySelector(".tab.active");
   const view = tabEl ? tabEl.dataset.view : "tables";
   if (view === "tables" &&
