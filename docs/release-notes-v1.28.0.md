@@ -71,6 +71,7 @@
 - `cargo test -p mb-engine -p mb-mcp -p mb-sim`: **156 passed, 0 failed**
   (mb-engine lib 102 — из них 6 новых тестов `.mbmap`-описаний, `engine_it` 17,
   `loopback` 3, doctest 1; `mb-mcp` 7; `mb-sim` 26).
+- `cargo test --workspace --exclude mbscada`: **225 passed, 0 failed** (все крейты workspace, включая `mb-opc`, `mb-mqtt`, `mb-wasm`).
 - `cargo check -p mb-engine --no-default-features` (wasm-сборка) — чисто.
 - `node --test apps/mbscada/ui/*.test.cjs`: **59 tests, 59 pass** (47 прежних +
   12 новых mbmap/static/i18n).
@@ -154,6 +155,7 @@ register-map browser.
 - `cargo test -p mb-engine -p mb-mcp -p mb-sim`: **156 passed, 0 failed**
   (mb-engine lib 102 — 6 new mbmap description tests, `engine_it` 17, `loopback`
   3, doctest 1; `mb-mcp` 7; `mb-sim` 26).
+- `cargo test --workspace --exclude mbscada`: **225 passed, 0 failed** (all workspace crates, incl. `mb-opc`, `mb-mqtt`, `mb-wasm`).
 - `cargo check -p mb-engine --no-default-features` (wasm build) — clean.
 - `node --test apps/mbscada/ui/*.test.cjs`: **59 tests, 59 pass** (47 previous +
   12 new mbmap/static/i18n).
