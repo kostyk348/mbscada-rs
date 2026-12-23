@@ -343,12 +343,16 @@ test("старые сохранённые проекты: отсутствие m
   assert.strictEqual(M.docByAddress({ mbmap: { registers: [{ name: "x" }] } }, 3, 0), null);
 });
 
-test("index.html: mbmap.js подключён до main.js с ?v=1.27.0 и #mapModal есть до скриптов", () => {
+test("index.html: mbmap.js подключён до main.js с ?v=<версия> и #mapModal есть до скриптов", () => {
   const html = fs.readFileSync(path.join(UI, "index.html"), "utf8");
-  const iM = html.indexOf('src="main.js?v=1.27.0"');
-  const iMap = html.indexOf('src="mbmap.js?v=1.27.0"');
-  assert.ok(iM > 0, "main.js?v=1.27.0 не найден");
-  assert.ok(iMap > 0, "mbmap.js?v=1.27.0 не найден");
+  const vm = html.match(/data-app-version="([^"]+)"/);
+  assert.ok(vm, "нет data-app-version");
+  const ver = vm[1];
+  const iM = html.indexOf(`src="main.js?v=${ver}"`);
+  const iMap = html.indexOf(`src="mbmap.js?v=${ver}"`);
+  assert.ok(iM > 0, `main.js?v=${ver} не найден`);
+  assert.ok(iMap > 0, `mbmap.js?v=${ver} не найден`);
+  assert.ok(html.indexOf(`styles.css?v=${ver}`) > 0, "styles.css должен иметь тот же ?v");
   assert.ok(iMap < iM, "mbmap.js должен идти до main.js");
   const iModal = html.indexOf('id="mapModal"');
   assert.ok(iModal > 0, "нет #mapModal");
