@@ -658,3 +658,8 @@ map-write-none = no limits
 rep-meta = Device map
 row-info-hint = register description from the map
 row-info-label = register description { $name }
+
+scale-title = Interface scale (Ctrl+= / Ctrl+− / Ctrl+0)
+panel-left-title = Left panel: show/hide
+panel-right-title = Right panel: show/hide
+kb-h-scale = interface scale: zoom in / zoom out / reset (100%)

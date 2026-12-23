@@ -1177,6 +1177,14 @@ fn get_config(state: State<AppState>) -> Cfg {
     state.cfg.lock().unwrap().clone()
 }
 
+/// Нативный зум WebView для селекта масштаба UI (v1.29): 80–200 %.
+#[tauri::command]
+fn set_ui_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<f64, String> {
+    let s = if scale.is_finite() { scale.clamp(0.8, 2.0) } else { 1.0 };
+    window.set_zoom(s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
 #[tauri::command]
 fn write_value(state: State<AppState>, poll_id: u32, addr: u16, value: u16) -> Result<(), String> {
     let g = state.engine.lock().unwrap();
@@ -1872,6 +1880,7 @@ pub fn run() {
             snapshot,
             evidence_export,
             get_config,
+            set_ui_zoom,
             write_value,
             write_multi,
             save_project,

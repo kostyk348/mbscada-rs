@@ -658,3 +658,8 @@ map-write-none = sem limites
 rep-meta = Mapa do dispositivo
 row-info-hint = descrição do registro do mapa
 row-info-label = descrição do registro { $name }
+
+scale-title = Escala da interface (Ctrl+= / Ctrl+− / Ctrl+0)
+panel-left-title = Painel esquerdo: mostrar/ocultar
+panel-right-title = Painel direito: mostrar/ocultar
+kb-h-scale = escala da interface: ampliar / reduzir / redefinir (100%)
