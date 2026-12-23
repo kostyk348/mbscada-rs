@@ -16,11 +16,21 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04 # x86_64, older glibc for wider AppImage compat
+            target: ''
+            tauriArgs: ''
           - os: ubuntu-22.04-arm # aarch64 (free arm runner for public repos)
+            target: ''
+            tauriArgs: ''
           - os: windows-latest # x86_64 MSVC
-          - os: macos-latest # aarch64 (Apple Silicon; x86_64 Intel builds via
-            # `cargo build --target x86_64-apple-darwin` from source — the
-            # free macos-13 runner pool is retired and queued jobs forever)
+            target: ''
+            tauriArgs: ''
+          # macos-latest (arm64) runners were never allocated in v1.27.0
+          # (15 min queued, cancelled). Build the Apple Silicon target on the
+          # Intel pool instead: rustup adds aarch64-apple-darwin and cargo
+          # cross-compiles; tauri-action receives --target explicitly.
+          - os: macos-15-intel
+            target: aarch64-apple-darwin
+            tauriArgs: --target aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +46,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Add macOS arm64 cross target
+        if: matrix.target != ''
+        run: rustup target add ${{ matrix.target }}
+
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
@@ -50,6 +64,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/mbscada
+          args: ${{ matrix.tauriArgs }}
           tagName: v__VERSION__
           releaseName: 'mbSCADA v__VERSION__'
           releaseBody: 'Installers and portable binaries for all supported platforms. See the assets below.'
@@ -80,13 +95,13 @@ jobs:
                 echo "no exe found in target/release" && ls target/release | head -20 && exit 1
               fi
               ;;
-            macOS-ARM64)
-              APP=$(ls -d target/release/bundle/macos/*.app 2>/dev/null | head -1)
+            macOS-*)
+              APP=$(ls -d target/aarch64-apple-darwin/release/bundle/macos/*.app 2>/dev/null | head -1)
               if [ -n "$APP" ]; then
                 (cd "$(dirname "$APP")" && zip -qry "/tmp/mbSCADA_${VER}_macos-arm64_portable.zip" "$(basename "$APP")")
                 gh release upload "$TAG" "/tmp/mbSCADA_${VER}_macos-arm64_portable.zip" --clobber --repo "$GITHUB_REPOSITORY"
               else
-                echo "no .app bundle found" && ls target/release/bundle 2>/dev/null || true
+                echo "no .app bundle found" && ls target/aarch64-apple-darwin/release/bundle 2>/dev/null || true
               fi
               ;;
           esac
@@ -102,16 +117,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Чистый Rust: openssl больше не собирается, perl не нужен.
-          cargo build --release -p mb-opc
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --release -p mb-opc --target "${{ matrix.target }}"
+            OUT="target/${{ matrix.target }}/release"
+          else
+            cargo build --release -p mb-opc
+            OUT="target/release"
+          fi
           TAG="${GITHUB_REF#refs/tags/}"
-          case "${{ runner.os }}-${{ runner.arch }}" in
-            Linux-X64)   NAME=mb-opc-linux-x64 ;;
-            Linux-ARM64) NAME=mb-opc-linux-arm64 ;;
-            macOS-ARM64) NAME=mb-opc-macos-arm64 ;;
-            Windows-X64) NAME=mb-opc-windows-x64.exe ;;
-            *)           NAME=mb-opc-unknown ;;
+          case "${{ runner.os }}" in
+            Linux)   NAME="mb-opc-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}" ;;
+            macOS)   NAME=mb-opc-macos-arm64 ;;
+            Windows) NAME=mb-opc-windows-x64.exe ;;
+            *)       NAME=mb-opc-unknown ;;
           esac
-          cp "target/release/mb-opc${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
+          cp "$OUT/mb-opc${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
           gh release upload "$TAG" "$NAME" --clobber --repo "$GITHUB_REPOSITORY"
 
       # Read-only evidence MCP server (mb-mcp): plain cargo binary, attached on
@@ -122,16 +142,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cargo build --release -p mb-mcp
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --release -p mb-mcp --target "${{ matrix.target }}"
+            OUT="target/${{ matrix.target }}/release"
+          else
+            cargo build --release -p mb-mcp
+            OUT="target/release"
+          fi
           TAG="${GITHUB_REF#refs/tags/}"
-          case "${{ runner.os }}-${{ runner.arch }}" in
-            Linux-X64)   NAME=mb-mcp-linux-x64 ;;
-            Linux-ARM64) NAME=mb-mcp-linux-arm64 ;;
-            macOS-ARM64) NAME=mb-mcp-macos-arm64 ;;
-            Windows-X64) NAME=mb-mcp-windows-x64.exe ;;
-            *)           NAME=mb-mcp-unknown ;;
+          case "${{ runner.os }}" in
+            Linux)   NAME="mb-mcp-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}" ;;
+            macOS)   NAME=mb-mcp-macos-arm64 ;;
+            Windows) NAME=mb-mcp-windows-x64.exe ;;
+            *)       NAME=mb-mcp-unknown ;;
           esac
-          cp "target/release/mb-mcp${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
+          cp "$OUT/mb-mcp${{ runner.os == 'Windows' && '.exe' || '' }}" "$NAME"
           gh release upload "$TAG" "$NAME" --clobber --repo "$GITHUB_REPOSITORY"
 
       # Browser HMI: mb-engine compiled to wasm32 + the self-contained demo
