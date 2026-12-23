@@ -14,7 +14,7 @@ var DICT = {
     "hero.live": "All local — no cloud, no telemetry",
     "hero.title": "Modbus Poll, reimagined — in pure Rust.",
     "hero.sub": "A clean-room Modbus SCADA: poll TCP & RTU devices into live tables, import real Modbus Poll .mbp/.mbw files byte-exactly, style every row with a 32-branch rule tree, build operator mimics and emulate slave devices — in a single ~6 MB executable.",
-    "hero.cta.dl": "⬇ Download v1.27",
+    "hero.cta.dl": "⬇ Download v1.28",
     "hero.cta.gh": "★ View on GitHub",
 
     "stat1": "single executable",
@@ -65,6 +65,8 @@ var DICT = {
     "f20.t": "Demo project &amp; tour rewrite, bus-device ergonomics <span class=\"tag\">v1.26</span>",
     "f20.d": "The demo comes from one spec (master 0×8, slave range 0×8 RW, generator 0..6, SP 7 free for the slider) — the first poll no longer gets exception 02 and colours pass WCAG AA. The tour opens the needed sections, honours step conditions on entry, highlights topbar buttons, cuts out the target and closes on Esc; the first-launch overlay became a «Where to start» empty state with Demo and Tour buttons. Devices on the bus: templates, ID-range bulk add, duplicate with polls, renaming moves polls, inline delete confirm, duplicate IDs rejected instead of silently dropped, and a running slave shows «changes not applied» + Apply.",
     "f21.t": "Read-only evidence pack + MCP server for AI agents <span class=\"tag\">v1.27</span>",
+    "f22.t": "mbmap register descriptions &amp; map browser <span class=\"tag\">v1.28</span>",
+    "f22.d": "Importing a .mbmap now keeps register description/comment, per-part descriptions/types/enums, firmware ranges and top-level map metadata (description, notes, vendor_website, revision, revised, firmware, source) in Connection.mbmap.registers — skipped registers included with imported=false and the reason, and a UTF-8 BOM is accepted. A Map button on mapped connections and poll cards opens the register-map browser: map passport, search across name/description/comment/group/parts/enums/address, group/area/access filters, sticky groups, access/type/unit/scale/write-limit chips, parts with descriptions, enum values and skipped badges. Live rows show description/comment in the tooltip with a focusable ⓘ that opens the map at that register without triggering a write; the write dialog shows access/unit/limits and description; Check map / Device passport reports gain a metadata header and per-row descriptions. 59 node tests (12 new) and 156 Rust tests (6 new).",
     "f21.d": "The Diagnostics panel gained an «Export evidence (JSON)» button (`evidence_export`) that writes an `mbscada.evidence/v1` pack: device states (ok / degraded / silent / exception / off, last_good_ts, stale, ok/err/timeouts/reconnects counters), register rows with quality and alarm hits, the exchange log with an explicit exception flag, and raw connection/poll statistics. A separate stdio MCP server `mb-mcp` (pure Rust, read-only, no network) serves it to agents through five tools: modbus_devices, modbus_snapshot, modbus_alarms, modbus_exchange_log, modbus_comm_stats. Reproducible chiller-stale scenario: `cargo run -p mb-engine --example evidence_scenario -- --out ev.json`. Schema and client config: docs/mcp-evidence.md.",
     "f19.d": "Engine, simulator and UI hot paths reworked: allocation-free hex frames, monotonic record ids and incremental monitor reads instead of snapshot+dedup every tick, rows computed outside the engine lock, Adaptive poll wake-up, TCP_NODELAY and blocking slave sockets. UI: single-flight refresh, incremental alarm panel (focus and scroll survive), no DOM work for hidden tabs, filter dropdowns no longer closed by a tick, all keyboard navigation covers floating/slave tables. Ergonomics per ISA-101/18.2 and WCAG 2.2: alarm colour by severity with direction labels, background-pulse blink instead of row opacity, right-aligned numeric column, focus-visible ring, reduced-motion, role=tab buttons, 3:1 control borders, AA fixes for the Luna XP theme.",
 
@@ -89,7 +91,7 @@ var DICT = {
     "a.opc": "OPC UA server: headless, for the same project — opc.tcp, quality, coalesced polling, write-back; pure-Rust stack, no OpenSSL.",
     "a.mqtt": "A minimal MQTT 3.1.1 publisher: CONNECT / PUBLISH / PINGREQ, change-only, zero dependencies.",
 
-    "sec.d.title": "Download v1.27.0",
+    "sec.d.title": "Download v1.28.0",
     "sec.d.lead": "Prebuilt installers for every platform — no Rust toolchain needed. Built automatically by GitHub Actions from a v* tag: four runners, one commit, all platforms.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "NSIS installer .exe · .msi — or a portable zip that runs without installing (WebView2 is preinstalled on Win10/11).",
@@ -109,7 +111,7 @@ var DICT = {
 
     "sec.r.title": "Roadmap",
     "sec.r.lead": "Shipped so far and what’s next — open an issue if something matters to you.",
-    "r0": "v1.0–v1.25: live tables, rule tree, alarm panel (all simultaneous alarms, ISA-18.2 colours), mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing (+ Sparkplug B, SunSpec presets), auto-update, native desktop UI, raw monitor, bus scanner, bit-bound mimic widgets, devices + error simulator, four UI languages and two themes (v1.16), mbmap register maps, keyboard control, and the v1.25 hot-path + ergonomics audit, the v1.26 demo/tour rewrite and bus-device ergonomics, and the v1.27 evidence pack + read-only mb-mcp MCP server",
+    "r0": "v1.0–v1.25: live tables, rule tree, alarm panel (all simultaneous alarms, ISA-18.2 colours), mimics, computed tags, CSV + on-disk archive, watch window, slave simulator with typed values, serial RTU slave, multi-slave bank, OPC UA server with write-back, MQTT publishing (+ Sparkplug B, SunSpec presets), auto-update, native desktop UI, raw monitor, bus scanner, bit-bound mimic widgets, devices + error simulator, four UI languages and two themes (v1.16), mbmap register maps, keyboard control, and the v1.25 hot-path + ergonomics audit, the v1.26 demo/tour rewrite and bus-device ergonomics, the v1.27 evidence pack + read-only mb-mcp MCP server, and the v1.28 mbmap register descriptions + map browser",
     "r1b": "Alarm history export with filters",
     "r2": "Trend plots for computed tags",
     "r3": "More mimic widgets and archive scheduling",
@@ -134,7 +136,7 @@ var DICT = {
     "hero.live": "Всё локально — без облака и телеметрии",
     "hero.title": "Modbus Poll, переосмысленный — на чистом Rust.",
     "hero.sub": "Clean-room SCADA для Modbus: опрос устройств по TCP и RTU в живые таблицы, byte-exact импорт настоящих файлов Modbus Poll (.mbp/.mbw), дерево правил на 32 ветки, операторская мимика и встроенный симулятор slave-устройств — в одном бинарнике ~6 МБ.",
-    "hero.cta.dl": "⬇ Скачать v1.27",
+    "hero.cta.dl": "⬇ Скачать v1.28",
     "hero.cta.gh": "★ Смотреть на GitHub",
 
     "stat1": "исполняемый файл",
@@ -185,6 +187,8 @@ var DICT = {
     "f20.t": "Демо-проект и тур переписаны, эргономика устройств на шине <span class=\"tag\">v1.26</span>",
     "f20.d": "Демо собирается из единой спецификации (мастер 0×8, диапазон slave 0×8 RW, генератор 0..6, SP 7 свободна под слайдер) — первый опрос больше не получает exception 02, цвета правил проходят WCAG AA. Тур раскрывает нужные секции, держит условие шага на входе, подсвечивает кнопки верхней панели, вырезает цель из затемнения и закрывается по Esc; авто-оверлей заменён стартовым экраном «С чего начать» с кнопками «Демо-проект» и «Обучение». Устройства на шине: шаблоны, массовое добавление диапазоном ID, дублирование с опросами, переименование переносит опросы, inline-подтверждение удаления, дубль ID отклоняется вместо молчаливой потери строки, у запущенного slave — «изменения не применены» + «Применить».",
     "f21.t": "Пакет улик и MCP-сервер для AI-агентов (только чтение) <span class=\"tag\">v1.27</span>",
+    "f22.t": "Описания регистров mbmap и браузер карты <span class=\"tag\">v1.28</span>",
+    "f22.d": "Импорт .mbmap теперь сохраняет description/comment регистров, описания/типы/enum'ы частей, диапазоны прошивки и метаданные карты (description, notes, vendor_website, revision, revised, firmware, source) в Connection.mbmap.registers — включая пропущенные регистры с imported=false и причиной пропуска; UTF-8 BOM принимается. Кнопка «Карта» у соединения с картой и в шапке карточки опроса открывает браузер карты регистров: паспорт карты, поиск по имени/описанию/комментарию/группе/частям/enum'ам/адресу, фильтры группа/область/доступ, липкие группы, бейджи доступа/типа/ед./масштаба/пределов записи, части с описаниями, значения enum и бейдж «пропущен» с причиной. В живых таблицах подсказка строки показывает описание и комментарий, а фокусируемая кнопка ⓘ открывает карту на этом регистре, не запуская запись; окно записи показывает доступ/единицы/пределы/описание; отчёты «Проверить карту» и «Паспорт устройства» получают шапку метаданных и описания строк. 59 node-тестов (12 новых) и 156 Rust-тестов (6 новых).",
     "f21.d": "В панели «Диагностика» появилась кнопка «Экспорт улик (JSON)» (`evidence_export`) — она пишет пакет `mbscada.evidence/v1`: состояния устройств (ok / degraded / silent / exception / off, last_good_ts, stale, счётчики ok/err/timeouts/reconnects), строки регистров с quality и попаданиями аварий, лог обмена с явным флагом exception и сырую статистику соединений/опросов. Отдельный stdio MCP-сервер `mb-mcp` (чистый Rust, только чтение, без сети) отдаёт его агентам пятью инструментами: modbus_devices, modbus_snapshot, modbus_alarms, modbus_exchange_log, modbus_comm_stats. Воспроизводимый сценарий chiller-stale: `cargo run -p mb-engine --example evidence_scenario -- --out ev.json`. Схема и конфиг клиента — docs/mcp-evidence.md.",
     "f19.d": "Переработаны горячие пути движка, симулятора и UI: hex-кадры без аллокаций на байт, монотонные номера записей и инкрементальное чтение монитора вместо snapshot+дедуп на каждом тике, расчёт строк вне замка движка, пробуждение опроса к сроку, TCP_NODELAY и блокирующие сокеты slave. UI: single-flight refresh, инкрементальная панель аварий (фокус и прокрутка переживают тик), скрытая вкладка не трогает DOM, выпадающие фильтры не закрываются тиком, клавиатурная навигация охватывает плавающие и slave-таблицы. Эргономика по ISA-101/18.2 и WCAG 2.2: цвет аварии по важности с подписью направления, мигание фоном вместо прозрачности строки, числовая колонка вправо, кольцо focus-visible, reduced-motion, вкладки role=tab, рамки контролов 3:1, исправления AA для темы Luna XP.",
 
@@ -209,7 +213,7 @@ var DICT = {
     "a.opc": "Сервер OPC UA: headless для того же проекта — opc.tcp, качество, коалесцированный опрос, обратная запись; чистый Rust без OpenSSL.",
     "a.mqtt": "Минимальный издатель MQTT 3.1.1: CONNECT / PUBLISH / PINGREQ, только изменения, ноль зависимостей.",
 
-    "sec.d.title": "Скачать v1.27.0",
+    "sec.d.title": "Скачать v1.28.0",
     "sec.d.lead": "Готовые установщики под все платформы — тулчейн не нужен. Каждый релиз собирается автоматически GitHub Actions из тега v*: четыре раннера, один коммит, все платформы.",
     "dl.win.t": "Windows 10/11 x64",
     "dl.win.d": "Установщик NSIS .exe · .msi — или portable zip, который запускается без установки (WebView2 уже в Win10/11).",
@@ -229,7 +233,7 @@ var DICT = {
 
     "sec.r.title": "Планы",
     "sec.r.lead": "Что уже сделано и что дальше — если что-то из этого важно вам, откройте issue.",
-    "r0": "v1.0–v1.25: живые таблицы, дерево правил, панель аварий (все одновременные аварии, цвета по ISA-18.2), мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT (+ Sparkplug B, пресеты SunSpec), автообновление, нативный настольный UI, сырой монитор, сканер шины, биты на схеме, устройства + error simulator, четыре языка и две темы (v1.16), карты регистров mbmap, управление с клавиатуры и аудит горячих путей + эргономики v1.25, переписанные демо/тур и эргономику устройств на шине (v1.26), а также пакет улик и read-only MCP-сервер mb-mcp (v1.27)",
+    "r0": "v1.0–v1.25: живые таблицы, дерево правил, панель аварий (все одновременные аварии, цвета по ISA-18.2), мимика, вычисляемые тэги, CSV + дисковый архив, окно параметров, симулятор slave с типизированными значениями, serial RTU-слейв, банк slave, сервер OPC UA с обратной записью, публикация MQTT (+ Sparkplug B, пресеты SunSpec), автообновление, нативный настольный UI, сырой монитор, сканер шины, биты на схеме, устройства + error simulator, четыре языка и две темы (v1.16), карты регистров mbmap, управление с клавиатуры и аудит горячих путей + эргономики v1.25, переписанные демо/тур и эргономику устройств на шине (v1.26), пакет улик и read-only MCP-сервер mb-mcp (v1.27), а также описания регистров mbmap и браузер карты (v1.28)",
     "r1b": "Экспорт истории аварий с фильтрами",
     "r2": "Графики трендов по вычисляемым тэгам",
     "r3": "Больше виджетов мимики и расписания архивирования",

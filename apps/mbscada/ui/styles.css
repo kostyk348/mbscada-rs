@@ -792,3 +792,105 @@ table.regtable td.alv-hi, table.regtable td.alv-lo { color: var(--warn); }
 .sl-dirty[hidden], #slBtnApply[hidden] { display: none; }
 .sl-ut input[aria-invalid="true"], .sl-ut select[aria-invalid="true"] { border-color: var(--crit); }
 button.danger { color: var(--crit); border-color: var(--crit); }
+
+/* ============ v1.27: mbmap register-map browser, row info, report meta ===== */
+.map-modal { z-index: 85; }
+.map-box { width: min(860px, 96vw); max-height: 88vh; gap: 8px; overflow: hidden; }
+.map-head { display: flex; align-items: center; gap: 8px; }
+.map-head .modal-title { flex: 1; min-width: 0; }
+.map-head .mini { flex: none; }
+.map-meta { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--layer);
+  padding: 6px 8px; font-size: 11.5px; max-height: 22vh; overflow: auto; }
+.map-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 3px 12px; }
+.map-meta-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.map-k { color: var(--faint); font-size: 10.5px; flex: none; }
+.map-v { color: var(--text); overflow-wrap: anywhere; }
+.map-meta-desc, .map-doc-desc, .map-doc-comment { margin-top: 4px; display: flex; gap: 6px;
+  flex-wrap: wrap; align-items: baseline; line-height: 1.45; }
+.map-meta-desc > div, .map-doc-desc > div, .map-doc-comment > div { flex: 1 1 200px; min-width: 0;
+  overflow-wrap: anywhere; white-space: pre-line; }
+.map-notes-wrap { margin-top: 4px; }
+.map-notes { margin: 2px 0 0; padding-left: 18px; }
+.map-notes li { margin: 1px 0; overflow-wrap: anywhere; }
+.map-filters { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-end; }
+.map-filters label { display: flex; flex-direction: column; gap: 2px; font-size: 10.5px;
+  color: var(--faint); min-width: 0; }
+.map-filters input, .map-filters select { background: var(--field-bg); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 4px 7px;
+  font: inherit; font-size: 12px; }
+.map-filters input:focus, .map-filters select:focus { outline: none; border-color: var(--accent);
+  box-shadow: 0 1px 0 0 var(--accent); }
+.map-filters .map-search { flex: 1 1 220px; }
+.map-filters .map-search input { width: 100%; }
+.map-count { color: var(--muted); font-size: 11px; min-height: 14px; }
+.map-body { overflow: auto; flex: 1; min-height: 120px; border: 1px solid var(--line);
+  border-radius: var(--r-md); background: var(--bg); padding: 0 8px 8px; }
+.map-group { margin-top: 6px; }
+.map-group-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between;
+  align-items: center; gap: 8px; margin: 0 -8px 4px; padding: 4px 8px; background: var(--head-bg);
+  border-bottom: 1px solid var(--line); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.map-group-count { font-family: var(--mono); font-size: 10.5px; color: var(--accent);
+  background: var(--accent-dim); border-radius: var(--r-sm); padding: 0 5px; font-weight: 600; }
+.map-doc { border: 1px solid var(--line); border-left: 3px solid var(--line-strong);
+  border-radius: var(--r-md); background: var(--panel); padding: 6px 8px; margin: 5px 0; }
+.map-doc.is-skipped { border-left-color: var(--warn); }
+.map-doc.map-doc-focus { border-color: var(--accent); background: var(--accent-dim);
+  box-shadow: 0 0 0 1px var(--accent); }
+.map-doc:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.map-doc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 4px; }
+.map-doc-name { font-size: 12.5px; overflow-wrap: anywhere; }
+.map-badge { font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--field-bg); color: var(--muted);
+  white-space: nowrap; }
+.map-badge.acc-r { color: var(--ok); border-color: var(--ok); }
+.map-badge.acc-rw { color: var(--accent); border-color: var(--accent-border); }
+.map-badge.acc-w { color: var(--warn); border-color: var(--warn); }
+.map-badge.skip { color: var(--warn); border-color: var(--warn); }
+.map-doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 2px 12px; }
+.map-kv { display: flex; align-items: baseline; gap: 6px; font-size: 11px; line-height: 1.4;
+  min-width: 0; }
+.map-kv .map-v { font-family: var(--mono); font-size: 11px; }
+.map-subhead { display: flex; align-items: center; gap: 5px; margin: 5px 0 2px;
+  font-size: 10.5px; font-weight: 600; color: var(--faint); }
+.map-parts, .map-enums { margin: 0; padding-left: 16px; font-size: 11.5px; }
+.map-parts > li, .map-enums > li { margin: 2px 0; overflow-wrap: anywhere; }
+.map-parts > li > b { font-weight: 600; }
+.map-part-meta { color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
+.map-part-desc { color: var(--muted); line-height: 1.4; }
+.map-enum-line { color: var(--muted); font-size: 11px; }
+.map-enum code, .map-enums code { font-family: var(--mono); font-size: 10.5px;
+  background: var(--field-bg); border: 1px solid var(--line); border-radius: var(--r-sm);
+  padding: 0 3px; color: var(--accent); }
+.map-enums li > span { color: var(--text); }
+.map-empty { color: var(--faint); padding: 22px 8px; text-align: center; font-size: 12px; }
+
+/* focusable ⓘ in the table name cell: opens the map focused on that register */
+.row-info { display: inline-flex; align-items: center; justify-content: center; width: 18px;
+  height: 18px; margin-left: 4px; padding: 0; border: 1px solid transparent;
+  border-radius: var(--r-sm); background: transparent; color: var(--accent); font-size: 12px;
+  line-height: 1; cursor: pointer; vertical-align: middle; }
+.row-info:hover { border-color: var(--accent-border); background: var(--accent-dim); }
+.row-info:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* description/access/unit/limits block above the write-modal input */
+.modal-info { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--layer);
+  padding: 5px 7px; font-size: 11.5px; }
+.modal-info[hidden] { display: none; }
+.map-info-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 3px; }
+.map-info-chip { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--field-bg); padding: 0 5px; }
+.map-info-line { line-height: 1.4; overflow-wrap: anywhere; }
+
+/* compact map passport in the check-map / identify report modal */
+.report-meta { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--layer);
+  padding: 6px 8px; margin: 6px 0 2px; font-size: 11.5px; max-height: 24vh; overflow: auto; }
+.report-meta[hidden] { display: none; }
+.report-meta-title { font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+.report-doc-desc { color: var(--faint); font-size: 10.5px; margin-top: 1px; line-height: 1.35; }
+.card-head .mapbtn { flex: none; }
+@media (max-width: 720px) {
+  .map-box { width: 98vw; max-height: 92vh; }
+  .map-doc-grid { grid-template-columns: 1fr; }
+}

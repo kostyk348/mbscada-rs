@@ -221,6 +221,14 @@ fn conn_from_map(id: String, name: String, m: &crate::mbmap::MbmapPolls) -> Conn
             firmware_min: m.firmware_min.clone(),
             firmware_max: m.firmware_max.clone(),
             identify: m.identify.clone(),
+            description: m.description.clone(),
+            notes: m.notes.clone(),
+            vendor_website: m.vendor_website.clone(),
+            revision: m.revision,
+            revised: m.revised.clone(),
+            firmware: m.firmware.clone(),
+            source: m.source.clone(),
+            registers: m.registers.clone(),
         }),
     }
 }

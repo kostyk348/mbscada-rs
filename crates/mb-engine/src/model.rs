@@ -2,7 +2,7 @@
 
 use crate::format::Fmt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Transport kind, mirroring Modbus Poll connection types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +70,147 @@ pub struct MbmapMeta {
     /// Идентификация от устройства (FC17 / FC43), если карта её описывает.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identify: Option<IdentifySpec>,
+    /// Короткое описание карты (mbmap §3).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Заметки ко всему файлу (mbmap §2, §3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// Сайт производителя (mbmap §3).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor_website: String,
+    /// Ревизия содержимого карты (mbmap §3.1), ≥ 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// Дата ревизии `YYYY-MM-DD` (mbmap §3).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revised: String,
+    /// Свободный текст о прошивке, к которой применима карта (mbmap §3.2).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub firmware: String,
+    /// Откуда взята карта (mbmap §3).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Все регистры карты в порядке файла, включая пропущенные при импорте.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registers: Vec<MbmapRegisterDoc>,
+}
+
+/// Описание одного регистра `.mbmap.json` для UI: поля файла, исправленный
+/// адрес и признак того, попал ли регистр в опрос (mbmap §4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MbmapRegisterDoc {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub area: String,
+    /// Код функции чтения по area: 1/2/3/4, 0 — неизвестная area.
+    #[serde(default)]
+    pub func: u8,
+    /// Адрес с учётом `address_base` (протокольный, 0-based).
+    #[serde(default)]
+    pub address: u32,
+    /// Адрес как записан в файле (до поправки на `address_base`).
+    #[serde(default)]
+    pub raw_address: u32,
+    /// Тип регистра из ключа `type`.
+    #[serde(default)]
+    pub type_name: String,
+    #[serde(default)]
+    pub access: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default = "onef")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
+    #[serde(default)]
+    pub length: Option<u32>,
+    #[serde(default)]
+    pub bit: Option<u8>,
+    #[serde(default)]
+    pub bits: Option<u8>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub comment: String,
+    #[serde(default)]
+    pub parts: Vec<MbmapPartDoc>,
+    /// Разрешённая таблица подписей значения (raw → подпись).
+    #[serde(default)]
+    pub enum_labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub write_min: Option<f64>,
+    #[serde(default)]
+    pub write_max: Option<f64>,
+    #[serde(default)]
+    pub firmware_min: String,
+    #[serde(default)]
+    pub firmware_max: String,
+    /// true — регистр вошёл в опрос (строку/подпись/бит).
+    #[serde(default)]
+    pub imported: bool,
+    /// Причина, по которой регистр не импортирован (пусто у импортированных).
+    #[serde(default)]
+    pub skip_reason: String,
+}
+
+impl Default for MbmapRegisterDoc {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            group: String::new(),
+            area: String::new(),
+            func: 0,
+            address: 0,
+            raw_address: 0,
+            type_name: String::new(),
+            access: String::new(),
+            unit: String::new(),
+            scale: 1.0,
+            offset: 0.0,
+            length: None,
+            bit: None,
+            bits: None,
+            description: String::new(),
+            comment: String::new(),
+            parts: Vec::new(),
+            enum_labels: BTreeMap::new(),
+            role: String::new(),
+            write_min: None,
+            write_max: None,
+            firmware_min: String::new(),
+            firmware_max: String::new(),
+            imported: false,
+            skip_reason: String::new(),
+        }
+    }
+}
+
+/// Описание одной части регистра (`parts[]`, mbmap §4.10) для UI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MbmapPartDoc {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub offset: Option<u32>,
+    #[serde(default)]
+    pub bit: Option<u8>,
+    #[serde(default)]
+    pub bits: Option<u8>,
+    #[serde(default)]
+    pub length: Option<u32>,
+    #[serde(default)]
+    pub type_name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Подписи части: именованная таблица или встроенная (§4.1).
+    #[serde(default)]
+    pub enum_labels: BTreeMap<String, String>,
 }
 
 /// Как читать идентификацию устройства (mbmap §4.8).
