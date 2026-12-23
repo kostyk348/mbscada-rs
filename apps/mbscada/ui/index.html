@@ -774,6 +774,7 @@
     <div id="modal" class="modal" hidden>
       <div class="modal-box">
         <div id="modalTitle" class="modal-title"></div>
+        <div id="modalInfo" class="modal-info" hidden></div>
         <input id="modalInput" class="modal-input" />
         <select id="modalSelect" class="modal-input" hidden></select>
         <div class="modal-actions">
@@ -787,9 +788,44 @@
     <div id="reportModal" class="modal" hidden>
       <div class="modal-box">
         <div id="reportTitle" class="modal-title"></div>
+        <div id="reportMeta" class="report-meta" hidden></div>
         <div id="reportBody" class="report-body"></div>
         <div class="modal-actions">
           <button id="reportClose" data-i="b_cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Карта регистров mbmap: паспорт, поиск и описания регистров/частей/значений. -->
+    <div id="mapModal" class="modal map-modal" hidden>
+      <div class="modal-box map-box" role="dialog" aria-modal="true" aria-labelledby="mapTitle">
+        <div class="map-head">
+          <div id="mapTitle" class="modal-title"></div>
+          <button type="button" id="mapClose" class="mini" data-it="map_close_title" title="закрыть карту (Esc)"><svg class="ic sm"><use href="#i-x"/></svg></button>
+        </div>
+        <div id="mapMeta" class="map-meta"></div>
+        <div class="map-filters">
+          <label class="map-search"><span data-i="map_search">Поиск</span>
+            <input id="mapSearch" type="search" data-ip="map_search_ph" placeholder="имя, описание, адрес…" autocomplete="off" spellcheck="false" /></label>
+          <label><span data-i="map_group">Группа</span><select id="mapGroup"></select></label>
+          <label><span data-i="map_area">Область</span><select id="mapArea">
+            <option value="" data-i="map_all">все</option>
+            <option value="coil" data-i="map_area_coil">coil (01)</option>
+            <option value="discrete" data-i="map_area_discrete">discrete (02)</option>
+            <option value="holding" data-i="map_area_holding">holding (03)</option>
+            <option value="input" data-i="map_area_input">input (04)</option>
+          </select></label>
+          <label><span data-i="map_access">Доступ</span><select id="mapAccess">
+            <option value="" data-i="map_all">все</option>
+            <option value="R">R</option>
+            <option value="W">W</option>
+            <option value="RW">RW</option>
+          </select></label>
+        </div>
+        <div id="mapCount" class="map-count" role="status" aria-live="polite"></div>
+        <div id="mapBody" class="map-body"></div>
+        <div class="modal-actions">
+          <button type="button" id="mapOk" class="primary" data-i="map_close">Закрыть</button>
         </div>
       </div>
     </div>
@@ -869,6 +905,7 @@
     <script src="bits.js?v=1.27.0"></script>
     <script src="slave-utils.js?v=1.27.0"></script>
     <script src="trend.js?v=1.27.0"></script>
+    <script src="mbmap.js?v=1.27.0"></script>
     <script src="demo-spec.js?v=1.27.0"></script>
     <script src="main.js?v=1.27.0"></script>
   
