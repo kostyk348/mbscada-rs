@@ -793,12 +793,14 @@ button.danger { color: var(--crit); border-color: var(--crit); }
 
 /* ============ v1.27: mbmap register-map browser, row info, report meta ===== */
 .map-modal { z-index: 85; }
-.map-box { width: min(860px, 96vw); max-height: 88vh; gap: 8px; overflow: hidden; }
+.map-box { width: min(860px, 96vw); max-height: 92vh; gap: 8px; overflow-x: hidden; overflow-y: auto; }
+.map-box > .map-head, .map-box > .map-meta, .map-box > .map-filters,
+.map-box > .map-count, .map-box > .modal-actions { flex: 0 0 auto; }
 .map-head { display: flex; align-items: center; gap: 8px; }
 .map-head .modal-title { flex: 1; min-width: 0; }
 .map-head .mini { flex: none; }
 .map-meta { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--layer);
-  padding: 6px 8px; font-size: 11.5px; max-height: 22vh; overflow: auto; }
+  padding: 6px 8px; font-size: 11.5px; max-height: 24vh; min-height: 50px; overflow: auto; }
 .map-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 3px 12px; }
 .map-meta-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
@@ -822,7 +824,7 @@ button.danger { color: var(--crit); border-color: var(--crit); }
 .map-filters .map-search { flex: 1 1 220px; }
 .map-filters .map-search input { width: 100%; }
 .map-count { color: var(--muted); font-size: 11px; min-height: 14px; }
-.map-body { overflow: auto; flex: 1; min-height: 120px; border: 1px solid var(--line);
+.map-body { overflow: auto; flex: 1 1 auto; min-height: 90px; border: 1px solid var(--line);
   border-radius: var(--r-md); background: var(--bg); padding: 0 8px 8px; }
 .map-group { margin-top: 6px; }
 .map-group-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between;

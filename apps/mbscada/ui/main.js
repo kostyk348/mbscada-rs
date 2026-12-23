@@ -2515,27 +2515,30 @@ function mapMetaItem(label, value) {
 function mapMetaHTML(conn, compact) {
   const m = MU ? MU.normalize(conn) : null;
   if (!m) return "";
-  const items = [];
+  // Паспорт: сначала производитель/модель, затем ОПИСАНИЕ и заметки (чтобы
+  // они были видны даже в невысоком окне), технические поля — ниже.
+  const head = [];
   const vm = [m.vendor, m.model].filter(Boolean).join(" ");
-  if (vm) items.push(mapMetaItem(t("map_meta_vendor_model"), vm));
-  if (m.models.length) items.push(mapMetaItem(t("map_meta_models"), m.models.join(", ")));
-  if (m.revision != null) items.push(mapMetaItem(t("map_meta_revision"), m.revision));
-  if (m.revised) items.push(mapMetaItem(t("map_meta_revised"), m.revised));
-  if (m.firmware) items.push(mapMetaItem(t("map_meta_firmware"), m.firmware));
+  if (vm) head.push(mapMetaItem(t("map_meta_vendor_model"), vm));
+  if (m.models.length) head.push(mapMetaItem(t("map_meta_models"), m.models.join(", ")));
+  const tail = [];
+  if (m.revision != null) tail.push(mapMetaItem(t("map_meta_revision"), m.revision));
+  if (m.revised) tail.push(mapMetaItem(t("map_meta_revised"), m.revised));
+  if (m.firmware) tail.push(mapMetaItem(t("map_meta_firmware"), m.firmware));
   if (m.firmware_min || m.firmware_max) {
-    items.push(mapMetaItem(t("map_meta_firmware_range"),
+    tail.push(mapMetaItem(t("map_meta_firmware_range"),
       (m.firmware_min || "?") + "\u2026" + (m.firmware_max || "?")));
   }
-  if (!compact && m.source) items.push(mapMetaItem(t("map_meta_source"), m.source));
-  if (!compact && m.vendor_website) items.push(mapMetaItem(t("map_meta_website"), m.vendor_website));
+  if (!compact && m.source) tail.push(mapMetaItem(t("map_meta_source"), m.source));
+  if (!compact && m.vendor_website) tail.push(mapMetaItem(t("map_meta_website"), m.vendor_website));
   if (!compact && m.identify) {
     const id = m.identify;
     const fn = id.function != null ? id.function : "?";
     const n = Array.isArray(id.fields) ? id.fields.length : 0;
-    items.push(mapMetaItem(t("map_meta_identify"), tfmt("map_meta_identify_val", { func: fn, n })));
+    tail.push(mapMetaItem(t("map_meta_identify"), tfmt("map_meta_identify_val", { func: fn, n })));
   }
   let html = "";
-  if (items.length) html += `<div class="map-meta-grid">${items.join("")}</div>`;
+  if (head.length) html += `<div class="map-meta-grid">${head.join("")}</div>`;
   if (m.description) {
     html += `<div class="map-meta-desc"><span class="map-k">${esc(t("map_meta_desc"))}</span><div>${esc(m.description)}</div></div>`;
   }
@@ -2543,6 +2546,7 @@ function mapMetaHTML(conn, compact) {
     html += `<div class="map-notes-wrap"><span class="map-k">${esc(t("map_meta_notes"))}</span><ul class="map-notes">` +
       m.notes.map((n) => `<li>${esc(n)}</li>`).join("") + `</ul></div>`;
   }
+  if (tail.length) html += `<div class="map-meta-grid">${tail.join("")}</div>`;
   if (!html) html = `<div class="empty">${esc(t("map_meta_none"))}</div>`;
   return html;
 }
