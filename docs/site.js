@@ -119,7 +119,7 @@ var DICT = {
     "r3": "More mimic widgets and archive scheduling",
     "r4": "Your feature here — PRs welcome",
 
-    "ft.tag": "mbSCADA — Modbus Poll, reimagined. MITPA-1.1.",
+    "ft.tag": "mbSCADA — Modbus Poll, reimagined. MITPA-1.2.",
     "ft.repo": "Repository",
     "ft.rel": "Releases",
     "ft.iss": "Issues",
@@ -241,7 +241,7 @@ var DICT = {
     "r3": "Больше виджетов мимики и расписания архивирования",
     "r4": "Ваша фича здесь — PR приветствуются",
 
-    "ft.tag": "mbSCADA — Modbus Poll, переосмысленный. Лицензия MITPA-1.1.",
+    "ft.tag": "mbSCADA — Modbus Poll, переосмысленный. Лицензия MITPA-1.2.",
     "ft.repo": "Репозиторий",
     "ft.rel": "Релизы",
     "ft.iss": "Issues",
