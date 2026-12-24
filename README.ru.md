@@ -13,7 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/kostyk348/mbscada-rs)](https://github.com/kostyk348/mbscada-rs/releases/latest)
 [![CI](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-225%20passing-22c55e)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MITPA-1.1](https://img.shields.io/badge/license-MITPA--1.1-red.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust&logoColor=black)](https://rustup.rs/)
 [![Tauri](https://img.shields.io/badge/Tauri‑2-FFC131?logo=tauri&logoColor=black)](https://v2.tauri.app/)
 [![Byte‑exact .mbp](https://img.shields.io/badge/.mbp-byte%E2%80%91exact%20round‑trip-0ea5e9)](#-совместимость-с-modbus-poll)
@@ -375,6 +375,6 @@ Issues и PR welcome. Движок тестовый: `crates/mb-engine`, `crates
 
 **mbSCADA** — Modbus Poll для тех, кому нужен ещё и SCADA.
 
-[Скачать](https://github.com/kostyk348/mbscada-rs/releases/latest) · [Собрать](#-сборка-и-запуск) · [Роадмап](#-дорожная-карта) · [Лицензия (MIT)](LICENSE)
+[Скачать](https://github.com/kostyk348/mbscada-rs/releases/latest) · [Собрать](#-сборка-и-запуск) · [Роадмап](#-дорожная-карта) · [Лицензия (MITPA-1.1)](LICENSE)
 
 </div>
