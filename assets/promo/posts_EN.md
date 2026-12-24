@@ -19,7 +19,7 @@ Attach:
 
 Modbus Poll, reimagined — in pure Rust. 🦀
 
-mbSCADA v1.4.3: a clean-room Modbus Poll with a SCADA mode on top — live tables, mimic diagrams, rule-based alarms and a built-in slave simulator. One ~6 MB executable, MITPA-1.2 (source-available).
+mbSCADA v1.4.3: a clean-room Modbus Poll with a SCADA mode on top — live tables, mimic diagrams, rule-based alarms and a built-in slave simulator. One ~6 MB executable, MITPA-1.3 (source-available).
 
 ⬇ github.com/kostyk348/mbscada-rs/releases/latest
 
@@ -39,7 +39,7 @@ And it imports real Modbus Poll .mbp/.mbw files byte-exactly.
 
 SCADA extras: a 32-branch rule tree per row (colors, alarms, severity), computed tags with expressions, drag&drop mimic diagrams, CSV history + a RX/WR/ERR journal.
 
-Windows / Linux / macOS · MITPA-1.2 · 68+ tests in CI
+Windows / Linux / macOS · MITPA-1.3 · 68+ tests in CI
 
 Releases: github.com/kostyk348/mbscada-rs/releases/latest
 Site & guide: kostyk348.github.io/mbscada-rs
@@ -49,7 +49,7 @@ Site & guide: kostyk348.github.io/mbscada-rs
 ## Reddit — r/PLC (also fits r/embedded, r/rust)
 
 **Title:**
-I built a clean-room Modbus Poll alternative in Rust — master + slave simulator + SCADA visuals in one ~6 MB exe (MITPA-1.2, source-available)
+I built a clean-room Modbus Poll alternative in Rust — master + slave simulator + SCADA visuals in one ~6 MB exe (MITPA-1.3, source-available)
 
 **Body:**
 
@@ -60,7 +60,7 @@ After years of juggling Modbus Poll licenses, random simulator tools and a separ
 - **.mbp/.mbw import:** it reads real Modbus Poll files byte-exactly (tables, row aliases, periods, addresses). Imported polls follow the connection's Slave ID, so switching device address re-anchors everything automatically.
 - **SCADA layer:** 32-branch rule tree per row for colors/alarms, computed tags with expressions like {T2 jacket} - {T1 reactor}, drag&drop mimic diagrams (lamps, bars, gauges, write buttons), sparkline trends, CSV history + RX/WR/ERR journal.
 
-Everything is MITPA-1.2-licensed, 68+ tests run in CI, builds are produced for Windows (exe/msi), Linux (deb/rpm/AppImage, x64+arm64) and macOS.
+Everything is MITPA-1.3-licensed, 68+ tests run in CI, builds are produced for Windows (exe/msi), Linux (deb/rpm/AppImage, x64+arm64) and macOS.
 
 No Modbus Poll sources were read — the .mbp format was reverse-engineered from files.
 
