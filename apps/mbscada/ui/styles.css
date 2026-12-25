@@ -975,3 +975,48 @@ html.map-open #modal, html.map-open #wmodal { z-index: 90; }
 .topbar button:focus-visible, .topbar select:focus-visible,
 .panel-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .side:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* ============ v1.31: значения enum в форме правил ======================== */
+#enumPanel {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 6px;
+}
+#enumPanel .bp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+#enumPanel .bprow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 1px 5px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#enumPanel .bprow:hover { background: var(--hover-bg); }
+#enumPanel .bprow:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#enumPanel .bprow .bpn {
+  flex: none;
+  min-width: 28px;
+  text-align: right;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+#enumPanel .ep-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#enumPanel .bitpanel { max-height: 220px; }
