@@ -954,3 +954,24 @@ button.danger { color: var(--crit); border-color: var(--crit); }
 .modal-box .report-body, .modal-box .map-body { overscroll-behavior: contain; }
 /* Тонкие полосы прокрутки в боковых панелях, чтобы не отнимать ширину. */
 .side { scrollbar-width: thin; }
+
+/* ============ v1.29.x: клавиатура — справка, карта, фокус ================ */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.help-box { max-height: min(86vh, 720px); gap: 8px; }
+.kb-scroll { overflow: auto; min-height: 0; padding-right: 4px; }
+.kb-sec { margin: 10px 0 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .5px;
+  text-transform: uppercase; color: var(--accent); }
+.kb-sec:first-child { margin-top: 2px; }
+.kb-list { margin-top: 2px; }
+/* Карта регистров: выбранная карточка и свёрнутое описание (Space / клик по шапке). */
+.map-doc-head { cursor: pointer; }
+.map-doc.is-collapsed > :not(.map-doc-head) { display: none; }
+.map-doc.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus); }
+.map-doc.is-collapsed { padding-bottom: 5px; }
+/* Окно записи, открытое из карты, рисуется поверх неё. */
+html.map-open #modal, html.map-open #wmodal { z-index: 90; }
+/* Фокус-кольцо кнопок и селектов тулбара/панелей (WCAG 2.4.7). */
+.topbar button:focus-visible, .topbar select:focus-visible,
+.panel-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.side:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

@@ -18,6 +18,9 @@
   var MAX_PANEL = 460;
   // How much room the center content always keeps when both panels are open.
   var MIN_CENTER = 420;
+  // Keyboard resize steps for the splitters (arrows; Shift = large step).
+  var SPLIT_STEP = 16;
+  var SPLIT_STEP_LARGE = 64;
 
   function clampScale(v) {
     var n = Number(v);
@@ -56,18 +59,63 @@
     return clampScale(n);
   }
 
-  // Clamp a panel width so the opposite panel + the center table keep room.
-  function clampPanelWidth(side, width, viewportW) {
+  // Widest a panel may get while the opposite panel and the center keep room.
+  function panelMaxWidth(side, viewportW) {
     var vw = Number(viewportW);
     if (!isFinite(vw) || vw <= 0) vw = 1360;
     var other = side === "left" ? DEFAULT_RIGHT : DEFAULT_LEFT;
     var maxByCenter = vw - other - MIN_CENTER;
-    var hi = Math.min(MAX_PANEL, Math.max(MIN_PANEL, maxByCenter));
+    return Math.min(MAX_PANEL, Math.max(MIN_PANEL, maxByCenter));
+  }
+
+  // Clamp a panel width so the opposite panel + the center table keep room.
+  function clampPanelWidth(side, width, viewportW) {
+    var hi = panelMaxWidth(side, viewportW);
     var w = Number(width);
     if (!isFinite(w)) w = side === "left" ? DEFAULT_LEFT : DEFAULT_RIGHT;
     if (w < MIN_PANEL) w = MIN_PANEL;
     if (w > hi) w = hi;
     return Math.round(w);
+  }
+
+  function splitterRange(side, viewportW) {
+    return {
+      min: MIN_PANEL,
+      max: panelMaxWidth(side, viewportW),
+      def: side === "left" ? DEFAULT_LEFT : DEFAULT_RIGHT,
+    };
+  }
+
+  /**
+   * Keyboard action for a panel splitter.
+   * Left/Right resize by SPLIT_STEP (Shift = SPLIT_STEP_LARGE), Home resets to
+   * the default width, End jumps to the maximum allowed width. Returns
+   * { handled, width, persist, reset }; width is always clamped to the viewport.
+   */
+  function splitterKey(side, key, cur, opts) {
+    opts = opts || {};
+    var vw = opts.viewportW == null ? 1360 : opts.viewportW;
+    var w = Number(cur);
+    if (!isFinite(w) || w <= 0) w = side === "left" ? DEFAULT_LEFT : DEFAULT_RIGHT;
+    var sign;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      // Left panel: → widens, ← narrows. Right panel: ← widens, → narrows.
+      sign = (side === "left" ? 1 : -1) * (key === "ArrowRight" ? 1 : -1);
+      var step = opts.shift ? SPLIT_STEP_LARGE : SPLIT_STEP;
+      return { handled: true, width: clampPanelWidth(side, w + sign * step, vw), persist: true, reset: false };
+    }
+    if (key === "Home") {
+      return {
+        handled: true,
+        width: clampPanelWidth(side, side === "left" ? DEFAULT_LEFT : DEFAULT_RIGHT, vw),
+        persist: true,
+        reset: true,
+      };
+    }
+    if (key === "End") {
+      return { handled: true, width: panelMaxWidth(side, vw), persist: true, reset: false };
+    }
+    return { handled: false, width: Math.round(w), persist: false, reset: false };
   }
 
   function parsePanelWidth(side, raw, viewportW) {
@@ -90,11 +138,16 @@
     MIN_PANEL: MIN_PANEL,
     MAX_PANEL: MAX_PANEL,
     MIN_CENTER: MIN_CENTER,
+    SPLIT_STEP: SPLIT_STEP,
+    SPLIT_STEP_LARGE: SPLIT_STEP_LARGE,
     clampScale: clampScale,
     stepScale: stepScale,
     scaleLabel: scaleLabel,
     parseScale: parseScale,
+    panelMaxWidth: panelMaxWidth,
     clampPanelWidth: clampPanelWidth,
+    splitterRange: splitterRange,
+    splitterKey: splitterKey,
     parsePanelWidth: parsePanelWidth,
     isNarrow: isNarrow,
   };

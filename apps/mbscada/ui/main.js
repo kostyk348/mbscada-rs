@@ -17,6 +17,8 @@ const $ = (id) => document.getElementById(id);
 const MU = (typeof window !== "undefined" && window.MbmapUi) ? window.MbmapUi : null;
 // UI scale + side panels helpers (ui-shell.js loaded before main.js).
 const SUS = (typeof window !== "undefined" && window.UiShell) ? window.UiShell : null;
+// Keyboard helpers: shortcut mapping, map navigation, overlay/focus stack (ui-keys.js).
+const UK = (typeof window !== "undefined" && window.UiKeys) ? window.UiKeys : null;
 const MAP_AREA_LABEL = {
   coil: "map_area_coil", discrete: "map_area_discrete",
   holding: "map_area_holding", input: "map_area_input",
@@ -833,6 +835,10 @@ function applyShellLabels() {
   if (bl) bl.setAttribute("aria-label", t("panel_left_title"));
   const br = $("btnPanelRight");
   if (br) br.setAttribute("aria-label", t("panel_right_title"));
+  const sl = $("splitLeft");
+  if (sl) sl.setAttribute("aria-label", t("panel_left_splitter"));
+  const sr = $("splitRight");
+  if (sr) sr.setAttribute("aria-label", t("panel_right_splitter"));
 }
 
 function paintPanelWidths() {
@@ -845,6 +851,30 @@ function paintPanelWidths() {
   const r = SUS.parsePanelWidth("right", rw, window.innerWidth);
   lay.style.setProperty("--left-w", l + "px");
   lay.style.setProperty("--right-w", r + "px");
+}
+
+/** ARIA separator state for a splitter: value/limits/disabled when hidden. */
+function updateSplitterAria(side) {
+  if (!SUS) return;
+  const sp = $(side === "left" ? "splitLeft" : "splitRight");
+  const el = document.querySelector(".side." + side);
+  const lay = document.querySelector(".layout");
+  if (!sp || !el) return;
+  const narrow = SUS.isNarrow(window.innerWidth);
+  const hidden = narrow || !!(lay && lay.classList.contains(side === "left" ? "hide-left" : "hide-right"));
+  const range = SUS.splitterRange
+    ? SUS.splitterRange(side, window.innerWidth)
+    : { min: SUS.MIN_PANEL, max: SUS.clampPanelWidth(side, 99999, window.innerWidth), def: side === "left" ? SUS.DEFAULT_LEFT : SUS.DEFAULT_RIGHT };
+  let w = narrow ? range.def : el.getBoundingClientRect().width;
+  if (!w) w = range.def;
+  w = Math.round(Math.min(range.max, Math.max(range.min, w)));
+  sp.setAttribute("aria-valuemin", String(range.min));
+  sp.setAttribute("aria-valuemax", String(range.max));
+  sp.setAttribute("aria-valuenow", String(w));
+  sp.setAttribute("aria-valuetext", w + " px");
+  sp.setAttribute("aria-disabled", hidden ? "true" : "false");
+  sp.tabIndex = hidden ? -1 : 0;
+  sp.setAttribute("aria-controls", side === "left" ? "sideLeft" : "sideRight");
 }
 
 function applyPanels() {
@@ -865,17 +895,44 @@ function applyPanels() {
   const bl = $("btnPanelLeft"), br = $("btnPanelRight");
   if (bl) { bl.classList.toggle("is-on", l); bl.setAttribute("aria-expanded", l ? "true" : "false"); }
   if (br) { br.classList.toggle("is-on", r); br.setAttribute("aria-expanded", r ? "true" : "false"); }
+  updateSplitterAria("left");
+  updateSplitterAria("right");
 }
 
 function togglePanel(side) {
-  const narrow = SUS ? SUS.isNarrow(window.innerWidth) : window.innerWidth < 980;
+  if (!SUS) return;
+  const narrow = SUS.isNarrow(window.innerWidth);
+  const active = document.activeElement;
+  const sideEl = document.querySelector(".side." + side);
+  const otherEl = document.querySelector(".side." + (side === "left" ? "right" : "left"));
+  const sp = $(side === "left" ? "splitLeft" : "splitRight");
+  const btn = $(side === "left" ? "btnPanelLeft" : "btnPanelRight");
+  const focusWasInside = !!(active && sideEl && sideEl.contains(active));
+  const focusInAnySide = !!(active && active.closest && active.closest(".layout > .side"));
+  const focusWasSplitter = active === sp || active === $(side === "left" ? "splitRight" : "splitLeft") || active === otherEl;
+  let opens = false;
   if (narrow) {
     NARROW_OPEN = NARROW_OPEN === side ? null : side;
+    opens = NARROW_OPEN === side;
   } else {
     PANEL_PREF[side] = !PANEL_PREF[side];
+    opens = PANEL_PREF[side];
     try { localStorage.setItem(side === "left" ? "mbscada.leftOpen" : "mbscada.rightOpen", PANEL_PREF[side] ? "1" : "0"); } catch (e) {}
   }
   applyPanels();
+  if (narrow) {
+    if (opens && sideEl) {
+      // Overlay panel: move focus into it so Tab continues inside the panel.
+      const first = sideEl.querySelector('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), summary, a[href]');
+      const target = first || sideEl;
+      try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (e2) {} }
+      if (first && first.scrollIntoView) { try { first.scrollIntoView({ block: "nearest" }); } catch (e3) {} }
+    } else if (!opens && btn && (focusWasInside || focusInAnySide || focusWasSplitter || active === document.body)) {
+      try { btn.focus({ preventScroll: true }); } catch (e) {}
+    }
+  } else if (!opens && btn && (focusWasInside || focusWasSplitter)) {
+    try { btn.focus({ preventScroll: true }); } catch (e) {}
+  }
 }
 
 function onShellResize() {
@@ -915,6 +972,7 @@ function initSplitters() {
       const v = SUS.clampPanelWidth(side, w, window.innerWidth);
       lay.style.setProperty(key, v + "px");
       if (persist) { try { localStorage.setItem(storeKey, String(v)); } catch (e) {} }
+      updateSplitterAria(side);
     };
     sp.addEventListener("pointerdown", (ev) => {
       const lay = document.querySelector(".layout");
@@ -942,17 +1000,14 @@ function initSplitters() {
     });
     sp.addEventListener("dblclick", () => { if (!SUS.isNarrow(window.innerWidth)) setW(defW, true); });
     sp.addEventListener("keydown", (ev) => {
-      if (ev.key === "Home") {
-        ev.preventDefault(); ev.stopPropagation();
-        if (!SUS.isNarrow(window.innerWidth)) setW(defW, true);
-        return;
-      }
-      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-      ev.preventDefault(); ev.stopPropagation();
       if (SUS.isNarrow(window.innerWidth)) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const cur = el.getBoundingClientRect().width;
-      const sign = (side === "left" ? 1 : -1) * (ev.key === "ArrowRight" ? 1 : -1);
-      setW(cur + sign * 16, true);
+      const r = SUS.splitterKey(side, ev.key, cur, { viewportW: window.innerWidth, shift: ev.shiftKey });
+      if (!r || !r.handled) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setW(r.width, r.persist);
     });
   }
 }
@@ -1005,6 +1060,10 @@ function initUiShell() {
   applyShellLabels();
   LAST_NARROW = SUS.isNarrow(window.innerWidth);
   if (LAST_NARROW) NARROW_OPEN = null;
+  document.querySelectorAll(".layout > .side").forEach((el) => {
+    el.tabIndex = -1;
+    if (!el.id) el.id = el.classList.contains("left") ? "sideLeft" : "sideRight";
+  });
   paintPanelWidths();
   initSplitters();
   applyPanels();
@@ -2446,10 +2505,12 @@ function openValueModal(title, value, cb, okLabel, options, infoHTML) {
   } else {
     inp.value = value;
   }
+  kbOverlayOpen("modal");
   m.hidden = false;
   const active = useSelect ? sel : inp;
   setTimeout(() => { active.focus(); if (!useSelect) inp.select(); }, 0);
   const done = (okPressed) => {
+    if (m.hidden) return;
     m.hidden = true;
     okBtn.textContent = prevOk;
     okBtn.onclick = null;
@@ -2457,18 +2518,19 @@ function openValueModal(title, value, cb, okLabel, options, infoHTML) {
     inp.onkeydown = null;
     sel.onkeydown = null;
     if (info) { info.innerHTML = ""; info.hidden = true; }
+    kbOverlayClose("modal");
     if (okPressed) cb(useSelect ? sel.value : inp.value);
   };
   okBtn.onclick = () => done(true);
   $("modalCancel").onclick = () => done(false);
   active.onkeydown = (e) => {
-    if (e.key === "Enter") done(true);
-    else if (e.key === "Escape") done(false);
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
   };
 }
 
 /* ============================================ mbmap register-map browser -- */
-const MAPV = { conn: null, focusDoc: null, focusDone: false, prevFocus: null };
+const MAPV = { conn: null, focusDoc: null, focusDone: false, prevFocus: null, selKey: null, collapsed: null };
 
 function mapAreaLabel(a) {
   const k = MAP_AREA_LABEL[a];
@@ -2639,7 +2701,7 @@ function mapDocHTML(doc) {
     ? `<div class="map-enums-wrap"><div class="map-subhead">${esc(t("map_field_enums"))} <span class="map-group-count">${enumKeys.length}</span></div><ul class="map-enums">${enumKeys.map((k) => `<li><code>${esc(k)}</code> <span>${esc(doc.enum_labels[k])}</span></li>`).join("")}</ul></div>`
     : "";
   const label = (doc.name || t("map_unnamed")) + (doc.description ? " \u2014 " + doc.description : "");
-  return `<article class="map-doc${skipped ? " is-skipped" : ""}" tabindex="0" role="group" data-key="${esc(mapDocKey(doc))}" aria-label="${esc(label)}">
+  return `<article class="map-doc${skipped ? " is-skipped" : ""}" tabindex="0" role="group" aria-expanded="true" data-key="${esc(mapDocKey(doc))}" aria-label="${esc(label)}">
     <div class="map-doc-head">
       <b class="map-doc-name">${esc(doc.name || t("map_unnamed"))}</b>
       ${access ? `<span class="map-badge acc-${esc(access.toLowerCase())}" title="${esc(mapAccessLabel(access))}">${esc(access)}</span>` : ""}
@@ -2701,6 +2763,22 @@ function renderMapModal() {
   body.innerHTML = groups.map((g) =>
     `<section class="map-group"><h4 class="map-group-head"><span>${esc(g.group || t("map_ungrouped"))}</span><span class="map-group-count">${g.count}</span></h4>${g.docs.map(mapDocHTML).join("")}</section>`
   ).join("");
+  // Keyboard state (selected card / collapsed details) survives search and
+  // filter re-renders; on open both are reset.
+  if (!MAPV.collapsed) MAPV.collapsed = new Set();
+  for (const el of body.querySelectorAll(".map-doc")) {
+    const key = el.dataset.key;
+    const collapsed = MAPV.collapsed.has(key);
+    el.classList.toggle("is-collapsed", collapsed);
+    el.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (MAPV.selKey && key === MAPV.selKey) {
+      el.classList.add("is-selected");
+      el.setAttribute("aria-current", "true");
+    } else {
+      el.classList.remove("is-selected");
+      el.removeAttribute("aria-current");
+    }
+  }
   if (MAPV.focusDoc && !MAPV.focusDone) {
     const key = mapDocKey(MAPV.focusDoc);
     const el = Array.from(body.querySelectorAll(".map-doc")).find((x) => x.dataset.key === key);
@@ -2713,6 +2791,162 @@ function renderMapModal() {
   }
 }
 
+function mapDocByKey(key) {
+  if (!MAPV.conn || !MU || !key) return null;
+  const m = MU.normalize(MAPV.conn);
+  if (!m) return null;
+  for (const d of (m.registers || [])) if (mapDocKey(d) === key) return d;
+  return null;
+}
+
+const MAP_FUNC_AREA = { 1: "coil", 2: "discrete", 3: "holding", 4: "input" };
+
+/** Найти живой опрос и строку таблицы, покрывающие регистр карты (для записи
+    из браузера карты тем же окном, что и Enter по строке таблицы). */
+function mapFindPollRow(doc) {
+  if (!MAPV.conn || !doc) return null;
+  const connId = MAPV.conn.id;
+  const addr = doc.address != null ? Number(doc.address) : (doc.raw_address != null ? Number(doc.raw_address) : NaN);
+  if (!isFinite(addr)) return null;
+  const wantArea = doc.area || (doc.func != null ? (MAP_FUNC_AREA[Number(doc.func)] || "") : "");
+  const polls = Array.isArray(cfg.polls) ? cfg.polls : [];
+  for (const p of polls) {
+    if (!p) continue;
+    if (String(p.conn_id) !== String(connId)) continue;
+    const pf = p.func != null ? Number(p.func) : NaN;
+    if (doc.func != null && isFinite(pf) && Number(doc.func) !== pf) continue;
+    if (wantArea && isFinite(pf) && MAP_FUNC_AREA[pf] && MAP_FUNC_AREA[pf] !== wantArea) continue;
+    const start = Number(p.start != null ? p.start : p.raw_start);
+    const qty = Number(p.qty || 0);
+    if (!isFinite(start) || !(qty > 0)) continue;
+    if (!(addr >= start && addr < start + qty)) continue;
+    const rowEl = kbGridRows().find((tr) =>
+      tr._poll && String(tr._poll.id) === String(p.id) &&
+      tr._row && Number(tr._row.addr) === addr);
+    if (rowEl && rowEl._row) return { poll: rowEl._poll, row: rowEl._row, tr: rowEl };
+  }
+  return null;
+}
+
+function mapAnnounce(text) {
+  const st = $("mapStatus");
+  if (st) st.textContent = String(text || "");
+}
+
+function mapPaintSelected(cardEl) {
+  const body = $("mapBody");
+  if (!body) return;
+  for (const el of body.querySelectorAll(".map-doc")) {
+    const on = el === cardEl;
+    el.classList.toggle("is-selected", on);
+    if (on) el.setAttribute("aria-current", "true");
+    else el.removeAttribute("aria-current");
+  }
+}
+
+/** Enter на карточке регистра: доступен для записи и есть живой опрос —
+    открыть окно записи; иначе выбрать карточку и раскрыть её описание. */
+function mapActivateCard(cardEl) {
+  if (!cardEl) return;
+  const key = cardEl.dataset.key;
+  const doc = mapDocByKey(key);
+  if (!doc) return;
+  const access = String(doc.access || "").toUpperCase();
+  if (access.indexOf("W") >= 0) {
+    const hit = mapFindPollRow(doc);
+    if (hit) {
+      MAPV.selKey = key;
+      if (MAPV.collapsed) MAPV.collapsed.delete(key);
+      cardEl.classList.remove("is-collapsed");
+      cardEl.setAttribute("aria-expanded", "true");
+      mapPaintSelected(cardEl);
+      mapAnnounce(doc.name || t("map_unnamed"));
+      writeRow(hit.poll, hit.row);
+      return;
+    }
+  }
+  MAPV.selKey = key;
+  if (MAPV.collapsed) MAPV.collapsed.delete(key);
+  cardEl.classList.remove("is-collapsed");
+  cardEl.setAttribute("aria-expanded", "true");
+  mapPaintSelected(cardEl);
+  try { cardEl.scrollIntoView({ block: "nearest" }); } catch (e) {}
+  mapAnnounce((doc.name || t("map_unnamed")) +
+    (doc.description ? " \u2014 " + doc.description : ""));
+}
+
+/** Space на карточке (или клик по её заголовку): свернуть/развернуть описание. */
+function mapToggleCard(cardEl) {
+  if (!cardEl) return;
+  const key = cardEl.dataset.key;
+  if (!MAPV.collapsed) MAPV.collapsed = new Set();
+  const collapsed = !MAPV.collapsed.has(key);
+  if (collapsed) MAPV.collapsed.add(key); else MAPV.collapsed.delete(key);
+  cardEl.classList.toggle("is-collapsed", collapsed);
+  cardEl.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  const doc = mapDocByKey(key);
+  mapAnnounce(((doc && doc.name) || t("map_unnamed")) + " \u2014 " +
+    t(collapsed ? "map_collapsed" : "map_expanded"));
+}
+
+function mapFocusables() {
+  const modal = $("mapModal");
+  const box = modal ? modal.querySelector(".map-box") : null;
+  if (!box) return [];
+  return Array.from(box.querySelectorAll(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]'
+  )).filter((el) => el.getClientRects().length > 0 && !el.closest("[hidden]"));
+}
+
+/** Клавиатура в окне карты: / — поиск, ↑↓ Home End — карточки,
+    Enter — запись/выбор, Space — свернуть/развернуть, Tab — внутри окна,
+    Esc не перехватываем (закрывает kbEsc и возвращает фокус открывшему). */
+function mapKeyDown(ev) {
+  if (!UK) return;
+  const modal = $("mapModal");
+  if (!modal || modal.hidden) return;
+  const body = $("mapBody");
+  const cards = body ? Array.from(body.querySelectorAll(".map-doc")) : [];
+  const tgt = ev.target || {};
+  const tag = String(tgt.tagName || "").toUpperCase();
+  const field = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tgt.isContentEditable === true;
+  const fieldKind = field ? (tgt.id === "mapSearch" ? "search" : "filter") : null;
+  const cardEl = tgt.closest ? tgt.closest(".map-doc") : null;
+  const index = cardEl ? cards.indexOf(cardEl) : -1;
+  if (ev.key === "Tab") {
+    const els = mapFocusables();
+    if (!els.length) return;
+    const cur = els.indexOf(document.activeElement);
+    let next;
+    if (cur < 0) next = ev.shiftKey ? els.length - 1 : 0;
+    else next = UK.tabWrap(ev.shiftKey, cur, els.length);
+    if (next < 0) return;
+    ev.preventDefault();
+    try { els[next].focus({ preventScroll: true }); } catch (e) { try { els[next].focus(); } catch (e2) {} }
+    return;
+  }
+  const res = UK.mapAction(ev, { count: cards.length, index, field, fieldKind, onCard: !!cardEl });
+  if (!res || res.action === "pass") return;
+  if (res.action === "empty") { ev.preventDefault(); return; }
+  if (res.action === "search") {
+    ev.preventDefault();
+    const s = $("mapSearch");
+    if (s) { s.focus(); if (s.select) s.select(); }
+    return;
+  }
+  if (res.action === "card") {
+    ev.preventDefault();
+    const el = cards[res.index];
+    if (el) {
+      try { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); }
+      catch (e) { try { el.focus(); } catch (e2) {} }
+    }
+    return;
+  }
+  if (res.action === "activate") { ev.preventDefault(); mapActivateCard(cardEl); return; }
+  if (res.action === "toggle") { ev.preventDefault(); mapToggleCard(cardEl); return; }
+}
+
 function openMapModal(conn, opts) {
   if (!MU) { footer(t("map_no_map"), true); return; }
   const m = MU.normalize(conn);
@@ -2722,7 +2956,11 @@ function openMapModal(conn, opts) {
   MAPV.conn = conn;
   MAPV.focusDoc = opts && opts.doc ? opts.doc : null;
   MAPV.focusDone = false;
-  MAPV.prevFocus = document.activeElement && document.activeElement.focus ? document.activeElement : null;
+  MAPV.prevFocus = document.activeElement && document.activeElement !== document.body && document.activeElement.focus
+    ? document.activeElement : null;
+  MAPV.selKey = MAPV.focusDoc ? mapDocKey(MAPV.focusDoc) : null;
+  MAPV.collapsed = new Set();
+  kbOverlayOpen("mapModal", MAPV.prevFocus);
   fillMapGroups(m);
   const search = $("mapSearch");
   if (search) search.value = MAPV.focusDoc && MAPV.focusDoc.name ? MAPV.focusDoc.name : "";
@@ -2733,6 +2971,7 @@ function openMapModal(conn, opts) {
   if (closeBtn) closeBtn.setAttribute("aria-label", t("map_close_title"));
   renderMapModal();
   modal.hidden = false;
+  document.documentElement.classList.add("map-open");
   if (!MAPV.focusDoc) {
     setTimeout(() => {
       const s = $("mapSearch");
@@ -2745,14 +2984,14 @@ function closeMapModal() {
   const m = $("mapModal");
   if (!m || m.hidden) return;
   m.hidden = true;
+  document.documentElement.classList.remove("map-open");
   MAPV.conn = null;
   MAPV.focusDoc = null;
   MAPV.focusDone = false;
-  const p = MAPV.prevFocus;
   MAPV.prevFocus = null;
-  if (p && p.focus && document.documentElement && document.documentElement.contains(p)) {
-    try { p.focus(); } catch (e) { /* ignore */ }
-  }
+  MAPV.selKey = null;
+  if (MAPV.collapsed) MAPV.collapsed.clear();
+  kbOverlayClose("mapModal");
 }
 
 function wireMap() {
@@ -2764,13 +3003,23 @@ function wireMap() {
   const ok = $("mapOk");
   if (ok) ok.onclick = closeMapModal;
   const modal = $("mapModal");
-  if (modal) modal.onclick = (e) => { if (e.target === modal) closeMapModal(); };
+  if (modal) {
+    modal.onclick = (e) => { if (e.target === modal) closeMapModal(); };
+    modal.addEventListener("keydown", mapKeyDown);
+  }
   const search = $("mapSearch");
   if (search) search.oninput = () => { MAPV.focusDone = true; renderMapModal(); };
   for (const id of ["mapGroup", "mapArea", "mapAccess"]) {
     const el = $(id);
     if (el) el.onchange = () => { MAPV.focusDone = true; renderMapModal(); };
   }
+  const body = $("mapBody");
+  if (body) body.addEventListener("click", (ev) => {
+    const head = ev.target && ev.target.closest ? ev.target.closest(".map-doc-head") : null;
+    if (!head) return;
+    const card = head.closest(".map-doc");
+    if (card) mapToggleCard(card);
+  });
 }
 
 /* Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9). */
@@ -2797,7 +3046,10 @@ function showReport(title, rows, opts) {
       }).join("")
       + "</tbody></table>"
     : `<div class="empty">${esc(t("rep_empty"))}</div>`;
+  kbOverlayOpen("reportModal");
   m.hidden = false;
+  const rc = $("reportClose");
+  if (rc) setTimeout(() => { try { rc.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
 }
 
 // Report rows name a register by name and/or address; map them back to the
@@ -5364,8 +5616,11 @@ function openWidgetModal(w) {
     $("wmodal").querySelector(".modal-actions").prepend(rb);
   }
   rb.hidden = w.calc != null;
-  rb.onclick = () => { $("wmodal").hidden = true; openRuleFor(w.poll, w.addr); };
+  rb.onclick = () => { kbCloseWmodal(false); openRuleFor(w.poll, w.addr); };
+  kbOverlayOpen("wmodal");
   $("wmodal").hidden = false;
+  const firstField = $("wf_label") || $("wmodal").querySelector("input, select, button");
+  if (firstField) setTimeout(() => { try { firstField.focus({ preventScroll: true }); if (firstField.select) firstField.select(); } catch (e) { /* ignore */ } }, 0);
   $("wmodalOk").onclick = () => {
     for (const [id] of fields) {
       const raw = $("wf_" + id).value;
@@ -5373,15 +5628,12 @@ function openWidgetModal(w) {
       if (id === "label" || id === "btnLabel" || id === "unit") w[id] = raw;
       else w[id] = raw === "" ? null : Number(raw);
     }
-    $("wmodal").hidden = true;
+    kbCloseWmodal(true);
     renderSchema();
   };
-  $("wmodalCancel").onclick = () => { $("wmodal").hidden = true; };
-  // Отчёт «Проверить карту» / «Паспорт устройства» (mbmap §9). Esc закрывает
-  // его централизованно (kbEsc) — раньше здесь утекал document-слушатель на
-  // каждое открытие окна виджета (аудит v1.24).
-  $("reportClose").onclick = () => { $("reportModal").hidden = true; };
-  $("reportModal").onclick = (e) => { if (e.target.id === "reportModal") $("reportModal").hidden = true; };
+  $("wmodalCancel").onclick = () => { kbCloseWmodal(true); };
+  // Отчёт «Проверить карту» / «Паспорт устройства» и окно справки Esc закрывает
+  // централизованно (kbEsc), фокус возвращается открывшему (bindKeyboard).
 }
 
 // Слайдер виджета пишет raw-регистр (диапазон настраивается в виджете).
@@ -5783,14 +6035,19 @@ async function trendExportCsv() {
 function trendClose() {
   if (trendSt.timer) { clearInterval(trendSt.timer); trendSt.timer = null; }
   const m = document.getElementById("trendModal");
-  if (m) m.hidden = true;
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  kbOverlayClose("trendModal");
 }
 
 function openTrend(poll, row) {
   trendSt.poll = poll; trendSt.row = row; trendSt.samples = [];
   const m = document.getElementById("trendModal");
   if (!m) return;
+  kbOverlayOpen("trendModal");
   m.hidden = false;
+  const tc = document.getElementById("trendClose");
+  if (tc && tc.focus) setTimeout(() => { try { tc.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
   trendRangesUi();
   renderTrend();
   if (hasTauri) {
@@ -5826,7 +6083,12 @@ function rowRename(poll, row) {
 
 function rowMenuShow(ev, poll, row) {
   const old = document.getElementById("rowMenu");
-  if (old) old.remove();
+  if (old) {
+    if (typeof old._kbClose === "function") old._kbClose(false);
+    else old.remove();
+  }
+  const opener = (ev.target && ev.target.closest && ev.target.closest("tr")) ||
+    (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
   const cfgP = findCfgPoll(poll.id) || poll;
   const addr = String(row.addr);
   const cur = (cfgP.rowStyles || {})[addr] || {};
@@ -5865,10 +6127,18 @@ function rowMenuShow(ev, poll, row) {
     colorInput.value = bg;
   });
   menu.querySelector("#rmBg").oninput = (e2) => { bg = e2.target.value; paintSel(); };
-  const close = () => { menu.remove(); document.removeEventListener("click", onOut, true); };
-  const onOut = (e2) => { if (!menu.contains(e2.target)) close(); };
+  const close = (restore) => {
+    if (!menu.isConnected) return;
+    document.removeEventListener("click", onOut, true);
+    menu.remove();
+    if (restore === false) { if (KBO) KBO.close("rowMenu"); }
+    else kbOverlayClose("rowMenu");
+  };
+  menu._kbClose = close;
+  const onOut = (e2) => { if (!menu.contains(e2.target)) close(false); };
+  kbOverlayOpen("rowMenu", opener);
   setTimeout(() => document.addEventListener("click", onOut, true), 0);
-  menu.querySelector("#rmClose").onclick = close;
+  menu.querySelector("#rmClose").onclick = () => close(true);
   menu.querySelector("#rmSave").onclick = () => {
     const name = menu.querySelector("#rmName").value.trim();
     if (!cfgP.labels) cfgP.labels = {};
@@ -5878,11 +6148,13 @@ function rowMenuShow(ev, poll, row) {
       cfgP.rowStyles[addr] = { bg, fg: SlaveUtils.autoFg(bg) };
     } else delete cfgP.rowStyles[addr];
     if (!Object.keys(cfgP.rowStyles).length) delete cfgP.rowStyles;
-    close();
+    close(true);
     apply();
     footer(name || bg ? t("rm_saved") : t("rm_cleared"));
   };
-  menu.addEventListener("keydown", (e2) => { if (e2.key === "Escape") close(); });
+  menu.addEventListener("keydown", (e2) => {
+    if (e2.key === "Escape") { e2.preventDefault(); e2.stopPropagation(); close(true); }
+  });
   menu.querySelector("#rmName").focus();
 }
 
@@ -5893,7 +6165,7 @@ function initTrendUi() {
   if (close) close.onclick = trendClose;
   if (csv) csv.onclick = trendExportCsv;
   if (modal) modal.onclick = (ev) => { if (ev.target === modal) trendClose(); };
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && modal && !modal.hidden) trendClose(); });
+  // Esc закрывает тренд централизованно в kbEsc (без второго document-слушателя).
   window.addEventListener("resize", () => { if (modal && !modal.hidden) renderTrend(); });
 }
 
@@ -6119,38 +6391,156 @@ function bindScanner() {
   const cb = $("scanRefreshOnOpen");
 }
 
-/* ---- Клавиатура (отзыв v1.14): вкладки, опрос, аварии, строки таблиц ------- */
-// Ctrl+1…4 — вкладки, F5 — старт/стоп опроса, Ctrl+S/O — сохранить/открыть,
-// Ctrl+K — квитировать все аварии, F1 / ? — справка. В вкладке «Таблицы»:
-// ↑ ↓ PgUp PgDn Home End — выбор строки, ← → — соседняя таблица, Enter —
-// запись значения в выбранную строку. Esc закрывает верхнее окно/меню.
+/* ---- Клавиатура (v1.14 → v1.29.x): вкладки, опрос, аварии, таблицы, панели,
+        карта регистров, масштаб; Esc закрывает верхний оверлей и возвращает
+        фокус открывшему. Чистая логика — ui-keys.js (UK). ------------------- */
+// Ctrl/⌘+1…5 — вкладки, F5 — старт/стоп опроса, Ctrl/⌘+S/O — сохранить/открыть,
+// Ctrl/⌘+K — квитировать все аварии, Ctrl/⌘+= / − / 0 — масштаб,
+// Alt+L / Alt+R — левая/правая панель, F1 / ? — справка. В «Таблицах»:
+// ↑ ↓ PgUp PgDn Home End — строка, ← → — соседняя таблица, Enter — запись.
+// В окне карты: / — поиск, ↑↓ Home End — карточки, Enter — запись/выбор,
+// Space — свернуть/развернуть. Сплиттеры: ← → (±16, Shift ±64), Home, End.
 const KB = { sel: null };
+const KBO = UK ? UK.createOverlayStack() : {
+  open() {}, close() { return null; }, top() { return null; },
+  topOpen() { return null; }, has() { return false; }, ids() { return []; }, clear() {},
+};
 
-function kbModalOpen() {
-  for (const id of ["helpModal", "wmodal", "modal", "trendModal", "reportModal", "mapModal"]) {
-    const m = $(id);
-    if (m && !m.hidden) return true;
-  }
-  return !!document.getElementById("rowMenu");
+function kbOverlayOpen(id, opener) {
+  const op = opener !== undefined ? opener
+    : (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+  KBO.open(id, op && op.focus ? op : null);
 }
 
-/** Esc: закрыть верхнее окно/меню. true — что-то закрыли. */
+function kbCanFocus(el) {
+  if (!el || !el.focus || el.disabled) return false;
+  if (document.documentElement && !document.documentElement.contains(el)) return false;
+  try {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+  } catch (e) { /* ignore */ }
+  return true;
+}
+
+function kbFocusRestore(rec) {
+  if (!rec || !rec.opener) return false;
+  const p = rec.opener;
+  const usable = kbCanFocus(p);
+  if (UK && !UK.canRestoreFocus(p, usable)) return false;
+  try { p.focus({ preventScroll: true }); } catch (e) {
+    try { p.focus(); } catch (e2) { return false; }
+  }
+  return true;
+}
+
+/** Если открывшего элемента уже нет (например, запись из строки таблицы —
+    фокус был на body), вернуть его на выбранную клавиатурой строку. */
+function kbRestoreFallbackFocus() {
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && ae !== document.documentElement) return;
+  const sel = document.querySelector("tr.kb-sel");
+  if (sel && sel.focus) { try { sel.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+}
+
+function kbOverlayClose(id) {
+  const rec = KBO.close(id);
+  const restored = kbFocusRestore(rec);
+  if (!restored) kbRestoreFallbackFocus();
+  return rec;
+}
+
+function kbOverlayShown(id) {
+  if (id === "rowMenu") return !!document.getElementById("rowMenu");
+  const el = $(id);
+  return !!(el && !el.hidden);
+}
+
+function kbModalOpen() {
+  for (const id of ["rowMenu", "mapModal", "helpModal", "reportModal", "wmodal", "trendModal", "modal"]) {
+    if (kbOverlayShown(id)) return true;
+  }
+  return false;
+}
+
+function kbCloseRowMenu(restore) {
+  const menu = document.getElementById("rowMenu");
+  if (!menu) return false;
+  if (typeof menu._kbClose === "function") { menu._kbClose(restore !== false); return true; }
+  menu.remove();
+  if (restore === false) { if (KBO) KBO.close("rowMenu"); } else kbOverlayClose("rowMenu");
+  return true;
+}
+
+function kbCloseHelp() {
+  const m = $("helpModal");
+  if (!m || m.hidden) return false;
+  m.hidden = true;
+  kbOverlayClose("helpModal");
+  return true;
+}
+
+function kbCloseReport() {
+  const m = $("reportModal");
+  if (!m || m.hidden) return false;
+  m.hidden = true;
+  kbOverlayClose("reportModal");
+  return true;
+}
+
+function kbCloseWmodal(restore) {
+  const m = $("wmodal");
+  if (!m || m.hidden) return false;
+  m.hidden = true;
+  if (restore === false) { if (KBO) KBO.close("wmodal"); } else kbOverlayClose("wmodal");
+  return true;
+}
+
+function kbCloseOverlay(id) {
+  if (id === "rowMenu") return kbCloseRowMenu(true);
+  if (id === "mapModal") {
+    if (!$("mapModal") || $("mapModal").hidden) return false;
+    closeMapModal();
+    return true;
+  }
+  if (id === "helpModal") return kbCloseHelp();
+  if (id === "reportModal") return kbCloseReport();
+  if (id === "wmodal") return kbCloseWmodal(true);
+  if (id === "trendModal") {
+    if (!$("trendModal") || $("trendModal").hidden) return false;
+    trendClose();
+    return true;
+  }
+  if (id === "modal") {
+    const vm = $("modal");
+    if (!vm || vm.hidden) return false;
+    const c = $("modalCancel");
+    if (c) c.click();
+    if (!vm.hidden) { vm.hidden = true; kbOverlayClose("modal"); }
+    return true;
+  }
+  return false;
+}
+
+/** Esc: закрыть самый верхний оверлей (стек открытия, иначе — порядок
+    OVERLAY_ORDER), затем тур; фокус возвращается открывшему. true — закрыли. */
 function kbEsc() {
-  const rm = document.getElementById("rowMenu");
-  if (rm) { rm.remove(); return true; }
-  const mm = $("mapModal"); if (mm && !mm.hidden) { closeMapModal(); return true; }
-  const help = $("helpModal"); if (help && !help.hidden) { help.hidden = true; return true; }
-  const rep0 = $("reportModal"); if (rep0 && !rep0.hidden) { rep0.hidden = true; return true; }
-  const wm = $("wmodal"); if (wm && !wm.hidden) { const c = $("wmodalCancel"); if (c) c.click(); return true; }
-  const tm = $("trendModal"); if (tm && !tm.hidden) { trendClose(); return true; }
-  const vm = $("modal"); if (vm && !vm.hidden) { const c = $("modalCancel"); if (c) c.click(); return true; }
+  const top = KBO.topOpen(kbOverlayShown);
+  if (top && kbCloseOverlay(top.id)) return true;
+  const order = UK ? UK.OVERLAY_ORDER : ["rowMenu", "mapModal", "helpModal", "reportModal", "wmodal", "trendModal", "modal"];
+  for (const id of order) {
+    if (!kbOverlayShown(id)) continue;
+    if (kbCloseOverlay(id)) return true;
+  }
   if (TUT.active) { tourEnd(false); return true; }
   return false;
 }
 
 function helpOpen() {
   const m = $("helpModal");
-  if (m) m.hidden = false;
+  if (!m) return;
+  if (!m.hidden) { const c = $("helpClose"); if (c && c.focus) c.focus(); return; }
+  kbOverlayOpen("helpModal");
+  m.hidden = false;
   const c = $("helpClose");
   if (c && c.focus) c.focus();
 }
@@ -6185,11 +6575,21 @@ function kbSetSel(tr, scroll = true) {
 function kbGridNav(key) {
   const rows = kbGridRows();
   if (!rows.length) return false;
-  let cur = rows.findIndex((r) => r.dataset.key === KB.sel);
-  if (cur < 0) cur = 0;
+  const found = rows.findIndex((r) => r.dataset.key === KB.sel);
+  const cur = found < 0 ? 0 : found;
   const tr = rows[cur];
   if (key === "Enter") {
     if (tr._poll && tr._row) writeRow(tr._poll, tr._row);
+    return true;
+  }
+  // Ничего ещё не выбрано: ↓/Home/←/→ — первая строка, ↑/PgUp/End — последняя
+  // (раньше первый ↓ сразу перескакивал на вторую строку).
+  if (found < 0) {
+    let start = null;
+    if (key === "ArrowUp" || key === "PageUp" || key === "End") start = rows[rows.length - 1];
+    else if (key === "ArrowDown" || key === "Home" || key === "ArrowLeft" || key === "ArrowRight") start = rows[0];
+    else return false;
+    kbSetSel(start);
     return true;
   }
   const card = tr.closest(".card");
@@ -6222,44 +6622,38 @@ function kbToggleEngine() {
 }
 
 function kbGlobal(ev) {
-  const tgt = ev.target || {};
-  const tag = (tgt.tagName || "").toUpperCase();
-  const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tgt.isContentEditable === true;
-  if (ev.key === "Escape") {
+  if (!UK) return;
+  const tabEl = document.querySelector(".tab.active");
+  const action = UK.globalAction(ev, {
+    modalOpen: kbModalOpen(),
+    tutorialActive: !!(typeof TUT !== "undefined" && TUT.active),
+    activeView: tabEl ? tabEl.dataset.view : "tables",
+  });
+  if (!action) return;
+  if (action === "esc") {
     if (kbEsc()) ev.preventDefault();
     return;
   }
-  if (kbModalOpen()) return;
-  if (ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-    const k = (ev.key || "").toLowerCase();
-    if (k === "s") { ev.preventDefault(); const b = $("btnSave"); if (b) b.click(); return; }
-    if (k === "o") { ev.preventDefault(); const b = $("btnLoad"); if (b) b.click(); return; }
-    if (k === "k") { ev.preventDefault(); const b = $("btnAckAll"); if (b) b.click(); renderAlarms(); return; }
-    if (k === "=" || k === "+" || ev.code === "NumpadAdd") { ev.preventDefault(); stepUiScale(1); return; }
-    if (k === "-" || k === "_" || ev.code === "NumpadSubtract") { ev.preventDefault(); stepUiScale(-1); return; }
-    if (k === "0" || ev.code === "Numpad0") { ev.preventDefault(); setUiScale(1.0); footer(t("scale_title")); return; }
-    if (["1", "2", "3", "4", "5"].includes(ev.key)) {
-      const v = ["tables", "schema", "slave", "monitor", "scan"][Number(ev.key) - 1];
-      const tab = document.querySelector(`.tab[data-view="${v}"]`);
-      if (tab) { ev.preventDefault(); tab.click(); }
-      return;
-    }
+  if (action === "save") { ev.preventDefault(); const b = $("btnSave"); if (b) b.click(); return; }
+  if (action === "open") { ev.preventDefault(); const b = $("btnLoad"); if (b) b.click(); return; }
+  if (action === "ack-all") { ev.preventDefault(); const b = $("btnAckAll"); if (b) b.click(); renderAlarms(); return; }
+  if (action === "scale-in") { ev.preventDefault(); stepUiScale(1); return; }
+  if (action === "scale-out") { ev.preventDefault(); stepUiScale(-1); return; }
+  if (action === "scale-reset") { ev.preventDefault(); setUiScale(1.0); footer(t("scale_title")); return; }
+  if (action.indexOf("tab:") === 0) {
+    const tab = document.querySelector(`.tab[data-view="${action.slice(4)}"]`);
+    if (tab) { ev.preventDefault(); tab.click(); }
     return;
   }
-  if (ev.key === "F1" || (ev.key === "?" && !inField)) { ev.preventDefault(); helpOpen(); return; }
-  if (ev.key === "F5") { ev.preventDefault(); kbToggleEngine(); return; }
-  if (TUT.active && !inField) {
-    if (ev.key === "ArrowRight") { ev.preventDefault(); tourNext(); return; }
-    if (ev.key === "ArrowLeft") { ev.preventDefault(); tourPrev(); return; }
-  }
-  if (inField) return; // в полях — своё поведение (стрелки/Backspace)
-  // Кнопка/ссылка внутри таблицы: Enter/Space активируют её, а не строку.
-  if ((ev.key === "Enter" || ev.key === " ") && tgt.closest && tgt.closest("button, a")) return;
-  const tabEl = document.querySelector(".tab.active");
-  const view = tabEl ? tabEl.dataset.view : "tables";
-  if (view === "tables" &&
-      ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter"].includes(ev.key)) {
-    if (kbGridNav(ev.key)) ev.preventDefault();
+  if (action === "help") { ev.preventDefault(); helpOpen(); return; }
+  if (action === "poll-toggle") { ev.preventDefault(); kbToggleEngine(); return; }
+  if (action === "panel:left") { ev.preventDefault(); togglePanel("left"); return; }
+  if (action === "panel:right") { ev.preventDefault(); togglePanel("right"); return; }
+  if (action === "tour-next") { ev.preventDefault(); tourNext(); return; }
+  if (action === "tour-prev") { ev.preventDefault(); tourPrev(); return; }
+  if (action.indexOf("grid:") === 0) {
+    if (kbGridNav(action.slice(5))) ev.preventDefault();
+    return;
   }
 }
 
@@ -6268,9 +6662,15 @@ function bindKeyboard() {
   const bk = $("btnKeys");
   if (bk) bk.onclick = helpOpen;
   const hc = $("helpClose");
-  if (hc) hc.onclick = () => { const m = $("helpModal"); if (m) m.hidden = true; };
+  if (hc) hc.onclick = () => kbCloseHelp();
   const hm = $("helpModal");
-  if (hm) hm.addEventListener("mousedown", (e) => { if (e.target === hm) hm.hidden = true; });
+  if (hm) hm.addEventListener("mousedown", (e) => { if (e.target === hm) kbCloseHelp(); });
+  const rc = $("reportClose");
+  if (rc) rc.onclick = () => kbCloseReport();
+  const rm = $("reportModal");
+  if (rm) rm.addEventListener("click", (e) => { if (e.target === rm) kbCloseReport(); });
+  const wm = $("wmodal");
+  if (wm) wm.addEventListener("click", (e) => { if (e.target === wm) kbCloseWmodal(true); });
 }
 
 /* ---- Сырой монитор: всё, что летает по портам (отзыв v1.13) --------------- */

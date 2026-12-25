@@ -140,9 +140,9 @@
       <div class="brand">mb<span>SCADA</span></div>
       <span id="appVer" class="appver"></span>
       <button id="btnPanelLeft" type="button" class="panel-toggle is-on" data-it="panel_left_title"
-        title="Левая панель: показать/скрыть" aria-label="Левая панель: показать/скрыть" aria-expanded="true"><svg class="ic"><use href="#i-sidebar-left"/></svg></button>
+        title="Левая панель: показать/скрыть (Alt+L)" aria-label="Левая панель: показать/скрыть (Alt+L)" aria-expanded="true" aria-keyshortcuts="Alt+L" aria-controls="sideLeft"><svg class="ic"><use href="#i-sidebar-left"/></svg></button>
       <button id="btnPanelRight" type="button" class="panel-toggle is-on" data-it="panel_right_title"
-        title="Правая панель: показать/скрыть" aria-label="Правая панель: показать/скрыть" aria-expanded="true"><svg class="ic"><use href="#i-sidebar-right"/></svg></button>
+        title="Правая панель: показать/скрыть (Alt+R)" aria-label="Правая панель: показать/скрыть (Alt+R)" aria-expanded="true" aria-keyshortcuts="Alt+R" aria-controls="sideRight"><svg class="ic"><use href="#i-sidebar-right"/></svg></button>
       <div id="connChips" class="chips"></div>
       <select id="langSel" class="addrmode" data-it="lang_title">
         <option value="ru">RU</option>
@@ -160,7 +160,7 @@
         <option value="4xxxx" data-i="addr_4xxxx">как 40001+</option>
         <option value="base1" data-i="addr_base1">адреса с 1</option>
       </select>
-      <select id="uiScaleSel" class="addrmode scale-sel" data-it="scale_title" title="Масштаб интерфейса (Ctrl+= / Ctrl+− / Ctrl+0)" aria-label="Масштаб интерфейса">
+      <select id="uiScaleSel" class="addrmode scale-sel" data-it="scale_title" title="Масштаб интерфейса (Ctrl+= / Ctrl+− / Ctrl+0)" aria-label="Масштаб интерфейса" aria-keyshortcuts="Control+= Control+- Control+0">
         <option value="0.8">80%</option>
         <option value="0.9">90%</option>
         <option value="1">100%</option>
@@ -171,15 +171,15 @@
         <option value="2">200%</option>
       </select>
       <div class="actions">
-        <button id="btnStart" class="primary" data-it="start_title"><svg class="ic"><use href="#i-play"/></svg><span data-i="start">▶ Старт</span></button>
-        <button id="btnStop" data-it="stop_title"><svg class="ic"><use href="#i-stop"/></svg><span data-i="stop">■ Стоп</span></button>
+        <button id="btnStart" class="primary" data-it="start_title" aria-keyshortcuts="F5"><svg class="ic"><use href="#i-play"/></svg><span data-i="start">▶ Старт</span></button>
+        <button id="btnStop" data-it="stop_title" aria-keyshortcuts="F5"><svg class="ic"><use href="#i-stop"/></svg><span data-i="stop">■ Стоп</span></button>
         <span class="sep"></span>
         <button id="csvBtn" data-it="csv_title" title="лог значений в CSV (пишутся только изменившиеся строки)"><svg class="ic"><use href="#i-table"/></svg><span>CSV</span></button>
         <button id="btnTour" data-it="tour_btn_title"><svg class="ic"><use href="#i-compass"/></svg><span data-i="tour_btn">🎓 Обучение</span></button>
         <button id="btnWatch" data-it="watch_btn_title"><svg class="ic"><use href="#i-eye"/></svg><span data-i="watch_btn">👁 Параметры</span></button>
         <span class="sep"></span>
-        <button id="btnSave" data-it="save_title"><svg class="ic"><use href="#i-save"/></svg><span data-i="save">Сохранить</span></button>
-        <button id="btnLoad" data-it="load_title"><svg class="ic"><use href="#i-folder"/></svg><span data-i="load">Открыть</span></button>
+        <button id="btnSave" data-it="save_title" aria-keyshortcuts="Control+S"><svg class="ic"><use href="#i-save"/></svg><span data-i="save">Сохранить</span></button>
+        <button id="btnLoad" data-it="load_title" aria-keyshortcuts="Control+O"><svg class="ic"><use href="#i-folder"/></svg><span data-i="load">Открыть</span></button>
         <span class="sep"></span>
         <button id="btnImportFiles" data-it="conn_add_title"><svg class="ic"><use href="#i-import"/></svg><span data-i="imp_files">Импорт файлов…</span></button>
         <button id="btnImportFolder" data-it="conn_folder_title"><svg class="ic"><use href="#i-import-folder"/></svg><span data-i="imp_folder">Импорт папки…</span></button>
@@ -500,19 +500,19 @@
           <p class="sub" data-i="ss_hint">Значения сырые, регистры *_SF подписаны рядом: инженерное значение = raw × 10^SF.</p>
         </div>
       </aside>
-      <div class="splitter" id="splitLeft" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина левой панели"></div>
+      <div class="splitter" id="splitLeft" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина левой панели" aria-controls="sideLeft" aria-valuemin="220" aria-valuemax="460" aria-valuenow="320" aria-valuetext="320 px"></div>
 
       <!-- CENTER: tables / schema -->
       <section class="center">
         <div class="tabs">
           <div class="tabs-row" role="tablist" aria-label="mbSCADA">
-          <button type="button" class="tab active" role="tab" aria-selected="true" data-view="tables" data-i="tab_tables">Таблицы</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-view="schema" data-i="tab_schema">Схема (SCADA)</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-view="slave" data-i="tab_slave">Slave-симулятор</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-view="monitor" data-i="tab_monitor">Сырой монитор</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-view="scan" data-i="tab_scan">Сканер</button>
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-view="tables" data-i="tab_tables" aria-keyshortcuts="Control+1">Таблицы</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="schema" data-i="tab_schema" aria-keyshortcuts="Control+2">Схема (SCADA)</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="slave" data-i="tab_slave" aria-keyshortcuts="Control+3">Slave-симулятор</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="monitor" data-i="tab_monitor" aria-keyshortcuts="Control+4">Сырой монитор</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-view="scan" data-i="tab_scan" aria-keyshortcuts="Control+5">Сканер</button>
           </div>
-          <button id="btnKeys" class="mini keys-open" data-it="kb_btn" title="Горячие клавиши (F1)">?</button>
+          <button id="btnKeys" class="mini keys-open" data-it="kb_btn" title="Горячие клавиши (F1)" aria-keyshortcuts="F1" aria-haspopup="dialog">?</button>
         </div>
 
         <div id="viewTables" class="view">
@@ -735,7 +735,7 @@
       </section>
 
       <!-- RIGHT: alarms + stats + comm log -->
-      <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина правой панели"></div>
+      <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина правой панели" aria-controls="sideRight" aria-valuemin="220" aria-valuemax="460" aria-valuenow="292" aria-valuetext="292 px"></div>
       <aside class="side right">
         <div class="panel alarms">
           <h3 class="al-head"><span data-i="p_alarms">Аварии</span> <span id="alarmBadge" class="abadge" hidden>0</span>
@@ -749,7 +749,7 @@
           <div id="alarmActive" class="alarmlist"></div>
           <div id="alarmHist" class="alarmlist" hidden></div>
           <div class="formbtns">
-            <button id="btnAckAll" class="mini" data-i="al_ack_all" data-it="al_ack_all_title" title="квитировать все активные аварии">Квитировать все</button>
+            <button id="btnAckAll" class="mini" data-i="al_ack_all" data-it="al_ack_all_title" title="квитировать все активные аварии" aria-keyshortcuts="Control+K">Квитировать все</button>
             <button id="btnAlarmClear" class="mini" data-i="al_clear" data-it="al_clear_title" title="очистить историю аварий">Очистить историю</button>
           </div>
         </div>
@@ -850,6 +850,7 @@
         </div>
         <div id="mapCount" class="map-count" role="status" aria-live="polite"></div>
         <div id="mapBody" class="map-body"></div>
+        <div id="mapStatus" class="sr-only" role="status" aria-live="polite"></div>
         <div class="modal-actions">
           <button type="button" id="mapOk" class="primary" data-i="map_close">Закрыть</button>
         </div>
@@ -904,23 +905,43 @@
      display:none неактивной вкладки их больше не прячет (п. 4). -->
     <div id="floatLayer" aria-hidden="false"></div>
 
-    <!-- Справка по горячим клавишам (v1.14): F1, ?, кнопка «?» в баре вкладок -->
+    <!-- Справка по горячим клавишам: F1, ?, кнопка «?» в баре вкладок -->
     <div id="helpModal" class="modal" hidden>
-      <div class="modal-box help-box">
-        <div class="modal-title" data-i="kb_title">Горячие клавиши</div>
-        <ul class="kb-list">
-          <li><kbd>Ctrl</kbd>+<kbd>1…5</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор, Сканер</span></li>
-          <li><kbd>F5</kbd><span data-i="kb_h_engine">старт / стоп опроса</span></li>
-          <li><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd><span data-i="kb_h_save">сохранить / открыть проект</span></li>
-          <li><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd><span data-i="kb_h_scale">масштаб интерфейса: больше / меньше / 100%</span></li>
-          <li><kbd>↑</kbd><kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_nav">выбор строки в таблице; ← → — соседняя таблица</span></li>
-          <li><kbd>Enter</kbd><span data-i="kb_h_enter">записать значение в выбранную строку</span></li>
-          <li><kbd>Ctrl</kbd>+<kbd>K</kbd><span data-i="kb_h_ack">квитировать все аварии</span></li>
-          <li><kbd>Enter</kbd> / <kbd>Space</kbd><span data-i="kb_h_alarm">на карточке аварии: Enter — к строке, Space — квитировать</span></li>
-          <li><kbd>Esc</kbd><span data-i="kb_h_esc">закрыть окно или меню</span></li>
-          <li><kbd>F1</kbd> / <kbd>?</kbd><span data-i="kb_h_help">эта справка</span></li>
-          <li><kbd>Tab</kbd><span data-i="kb_h_tab">переход по полям и кнопкам</span></li>
-        </ul>
+      <div class="modal-box help-box" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+        <div class="modal-title" id="helpTitle" data-i="kb_title">Горячие клавиши</div>
+        <div class="kb-scroll">
+          <h4 class="kb-sec" data-i="kb_sec_global">Общие</h4>
+          <ul class="kb-list">
+            <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>1…5</kbd><span data-i="kb_h_tabs">вкладки: Таблицы, Схема, Slave, Монитор, Сканер</span></li>
+            <li><kbd>F5</kbd><span data-i="kb_h_engine">старт / стоп опроса</span></li>
+            <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>O</kbd><span data-i="kb_h_save">сохранить / открыть проект</span></li>
+            <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd><span data-i="kb_h_ack">квитировать все аварии</span></li>
+            <li><kbd>F1</kbd> / <kbd>?</kbd><span data-i="kb_h_help">эта справка</span></li>
+            <li><kbd>Esc</kbd><span data-i="kb_h_esc">закрыть верхнее окно или меню и вернуть фокус</span></li>
+            <li><kbd>Tab</kbd><span data-i="kb_h_tab">переход по полям и кнопкам</span></li>
+          </ul>
+          <h4 class="kb-sec" data-i="kb_sec_tables">Таблицы и аварии</h4>
+          <ul class="kb-list">
+            <li><kbd>↑</kbd><kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_nav">выбор строки в таблице; ← → — соседняя таблица</span></li>
+            <li><kbd>Enter</kbd><span data-i="kb_h_enter">записать значение в выбранную строку</span></li>
+            <li><kbd>Enter</kbd> / <kbd>Space</kbd><span data-i="kb_h_alarm">на карточке аварии: Enter — к строке, Space — квитировать</span></li>
+          </ul>
+          <h4 class="kb-sec" data-i="kb_sec_map">Карта регистров</h4>
+          <ul class="kb-list">
+            <li><kbd>/</kbd><span data-i="kb_h_map_search">в окне карты — переход к поиску</span></li>
+            <li><kbd>↓</kbd><kbd>↑</kbd> <kbd>Home</kbd> <kbd>End</kbd><span data-i="kb_h_map_nav">по регистрам карты: следующий / предыдущий, первый / последний</span></li>
+            <li><kbd>Enter</kbd><span data-i="kb_h_map_enter">записать значение (если регистр доступен для записи), иначе выбрать регистр</span></li>
+            <li><kbd>Space</kbd><span data-i="kb_h_map_space">свернуть / развернуть описание регистра</span></li>
+            <li><kbd>Tab</kbd><span data-i="kb_h_map_tab">в окне карты Tab ходит только по его элементам; Esc закрывает и возвращает фокус</span></li>
+          </ul>
+          <h4 class="kb-sec" data-i="kb_sec_panels">Панели и масштаб</h4>
+          <ul class="kb-list">
+            <li><kbd>Alt</kbd>+<kbd>L</kbd> / <kbd>Alt</kbd>+<kbd>R</kbd><span data-i="kb_h_panels">показать / скрыть левую / правую панель</span></li>
+            <li><kbd>←</kbd><kbd>→</kbd> (<kbd>Shift</kbd>+…)<span data-i="kb_h_splitter">на сплиттере: ← → — ширина (шаг 16 px, Shift — 64 px)</span></li>
+            <li><kbd>Home</kbd> / <kbd>End</kbd><span data-i="kb_h_splitter_edges">на сплиттере: Home — ширина по умолчанию, End — максимальная</span></li>
+            <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>=</kbd> / <kbd>−</kbd> / <kbd>0</kbd><span data-i="kb_h_scale">масштаб интерфейса: увеличить / уменьшить / сбросить (100%)</span></li>
+          </ul>
+        </div>
         <div class="modal-actions">
           <button id="helpClose" class="primary" data-i="kb_close">Закрыть</button>
         </div>
@@ -934,6 +955,7 @@
     <script src="trend.js?v=1.29.1"></script>
     <script src="mbmap.js?v=1.29.1"></script>
     <script src="ui-shell.js?v=1.29.1"></script>
+    <script src="ui-keys.js?v=1.29.1"></script>
     <script src="demo-spec.js?v=1.29.1"></script>
     <script src="main.js?v=1.29.1"></script>
   
