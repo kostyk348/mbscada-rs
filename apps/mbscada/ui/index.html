@@ -395,7 +395,11 @@
                 <option value="always" data-i="c_always">всегда (ветка «иначе»)</option>
               </select></label>
               <label><span data-i="f_value">Значение</span> <input id="rValue" type="number" value="0" /></label>
+              <label id="rEnumWrap" hidden><span data-i="f_enum">Подпись значения</span>
+                <select id="rEnum" class="wide" data-it="enum_select_title" title="выбрать значение из карты — число подставится само"></select></label>
               <label id="rValue2Wrap"><span data-i="f_and">И (диапазон / № бита)</span> <input id="rValue2" type="number" value="0" /></label>
+              <label id="rEnum2Wrap" hidden><span data-i="f_enum2">Подпись границы «до»</span>
+                <select id="rEnum2" class="wide" data-it="enum_select_title" title="выбрать значение из карты — число подставится само"></select></label>
               <label id="rBitWrap" hidden><span data-i="f_bit">Бит слова</span>
                 <select id="rBitSel"></select>
                 <select id="rBitState">
@@ -416,7 +420,13 @@
                 <button type="submit" id="btnRuleSubmit" class="primary" data-i="b_add_rule">Добавить ветку</button>
                 <button type="button" id="btnRuleCancel" class="mini" data-i="b_cancel" hidden>Отмена</button>
               </div>
-              <p class="sub" data-i="rules_hint">Ветки срабатывают по порядку: первая попавшаяся задаёт цвет/текст — как «правило 1 старше правила 2» в Modbus Poll, до 32 веток на регистр. ✎ в списке — правка ветки.</p>
+              <p class="sub" data-i="rules_hint">Ветки срабатывают по порядку: первая попавшаяся задаёт цвет/текст — как «правило 1 старше правила 2» в Modbus Poll, до 32 веток на регистр. ✎ в списке — правка ветки. Если у регистра есть значения (enum) из .mbmap, подпись выбирается списком, а кнопка ниже создаёт ветки на все значения сразу.</p>
+              <div id="enumPanel" hidden>
+                <h3 class="bp-head"><span><span data-i="enum_panel">Значения карты</span> <span id="enumCount" class="sub"></span></span>
+                  <button type="button" id="btnEnumBatch" class="mini" data-i="enum_batch" data-it="enum_batch_title" title="создать по ветке на каждое значение карты (уже существующие пропускаются, до 32 веток)">ветки по всем значениям карты</button></h3>
+                <p class="sub" data-i="enum_hint">Подписи из enum-таблицы карты регистра (.mbmap) и подписей опроса; в ветке сохраняется числовое raw-значение, в списке правил видна подпись.</p>
+                <div id="enumPanelRows" class="bitpanel"></div>
+              </div>
               <div id="bitPanel" hidden>
                 <h3 class="bp-head"><span data-i="bits_panel">Биты слова (16)</span>
                   <button type="button" id="btnBitBatch" class="mini" data-i="bits_batch">правила по всем подписанным битам</button></h3>
@@ -954,6 +964,7 @@
     <script src="slave-utils.js?v=1.30.0"></script>
     <script src="trend.js?v=1.30.0"></script>
     <script src="mbmap.js?v=1.30.0"></script>
+    <script src="enum-rules.js?v=1.30.0"></script>
     <script src="ui-shell.js?v=1.30.0"></script>
     <script src="ui-keys.js?v=1.30.0"></script>
     <script src="demo-spec.js?v=1.30.0"></script>

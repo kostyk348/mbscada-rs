@@ -1451,8 +1451,14 @@ function renderPollList() {
 
 function renderRuleList() {
   const box = $("ruleList");
+  // Enum labels of each rule's register also shape the list text, so they
+  // are part of the signature (re-import of .mbmap / poll enums refreshes).
   if (!sigChanged("rules", [window.LANG,
-    cfg.rules.map((r) => [r.id, r.poll, r.offset, JSON.stringify(r.cond), r.fg, r.bg, r.blink, r.severity, r.message, r.text]),
+    cfg.rules.map((r) => {
+      const poll = findCfgPoll(r.poll);
+      const esig = poll ? ruleEnumCtx(poll, (poll.start || 0) + r.offset * stepOf(poll.fmt)).sig : "";
+      return [r.id, r.poll, r.offset, JSON.stringify(r.cond), r.fg, r.bg, r.blink, r.severity, r.message, r.text, esig];
+    }),
     editingRule ? editingRule.id : null])) return;
   box.innerHTML = "";
   if (!cfg.rules.length) { box.innerHTML = `<div class="empty">${esc(t("no_rules"))}</div>`; return; }
@@ -1472,7 +1478,8 @@ function renderRuleList() {
     const poll = findCfgPoll(r.poll);
     const addr = poll ? (poll.start || 0) + r.offset * stepOf(poll.fmt) : r.offset;
     const name = poll ? regLabel(poll, addr) : `poll ${r.poll}`;
-    el.insertAdjacentHTML("beforeend", `<span class="grow"><b>№${r._ord}/32 ${esc(name)}</b> <span class="sub">${condText(r.cond, bitLabelsOf(cfg, r.poll, r.offset))}${r.text ? " · «" + esc(r.text) + "»" : ""}${r.severity ? " · " + esc(r.severity) : ""}${r.blink ? " · " + t("blinking") : ""}</span></span>`);
+    const eopts = poll ? ruleEnumCtx(poll, addr).options : [];
+    el.insertAdjacentHTML("beforeend", `<span class="grow"><b>№${r._ord}/32 ${esc(name)}</b> <span class="sub">${condText(r.cond, bitLabelsOf(cfg, r.poll, r.offset), eopts)}${r.text ? " · «" + esc(r.text) + "»" : ""}${r.severity ? " · " + esc(r.severity) : ""}${r.blink ? " · " + t("blinking") : ""}</span></span>`);
     el.appendChild(miniBtn(ICO.edit, () => editRule(r)));
     el.appendChild(miniBtn(ICO.x, () => {
       if (editingRule === r) endRuleEdit();
@@ -2264,6 +2271,9 @@ function fillSelectors() {
     pConn.innerHTML = conns.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
   }
   fillRegSelects();
+  // Enum pickers in the rule form follow the selected register's .mbmap/poll
+  // enum tables; signature-cached, so a tick with unchanged enums is cheap.
+  syncRuleEnumUI();
   // Picker окна параметров: перестраиваем при изменении опросов/тэгов.
   const wp = $("watchPick");
   if (wp) {
@@ -3735,6 +3745,21 @@ function wireForms() {
   $("rReg").onchange = () => syncRuleBitsVis();
   const bbtn = $("btnBitBatch");
   if (bbtn) bbtn.onclick = () => batchBitRules();
+  const ebtn = $("btnEnumBatch");
+  if (ebtn) ebtn.onclick = () => batchEnumRules();
+  const rEnum = $("rEnum"), rEnum2 = $("rEnum2");
+  if (rEnum) rEnum.onchange = () => {
+    if (rEnum.value !== "") $("rValue").value = rEnum.value;
+    syncEnumSelection();
+  };
+  if (rEnum2) rEnum2.onchange = () => {
+    if (rEnum2.value !== "") $("rValue2").value = rEnum2.value;
+    syncEnumSelection();
+  };
+  const rv = $("rValue"), rv2 = $("rValue2");
+  if (rv) rv.oninput = () => syncEnumSelection();
+  if (rv2) rv2.oninput = () => syncEnumSelection();
+  syncRuleBitsVis();
 }
 
 /* --------------------------------------------- word bits (named bits) ---- */
@@ -3761,6 +3786,7 @@ function syncRuleBitsVis() {
   const show = !!(tgt && isWordFmt(tgt.poll.fmt));
   $("bitPanel").hidden = !show;
   if (show) { fillBitSelect(tgt); refreshBitPanel(); }
+  syncRuleEnumUI(tgt);
 }
 
 function fillBitSelect(tgt) {
@@ -3861,6 +3887,160 @@ function batchBitRules() {
   footer(t("bits_batch_done") + made);
   renderRuleList();
   apply();
+}
+
+/* ------------------------------------------ enum labels in rules (v1.31) -- */
+/* Правило хранит raw-число (первый физический u16 регистра), а подписи берутся
+   из poll.enums и enum_labels карты соединения (.mbmap). Конверсия ключа в raw
+   и батч-план — в enum-rules.js; здесь поиск карты, кэш и синхронизация формы.
+   Селекты показываются только для eq/ne/in_range/outside_range: сравнения
+   порядка и биты остаются числовыми. */
+const ENUMDOC = new WeakMap();
+const RULEENUM = { cache: new Map() };
+const ENUMPANEL = { sig: null };
+
+function enumDocFor(conn, func, addr) {
+  if (!conn || !conn.mbmap || !MU || typeof MU.docByAddress !== "function") return null;
+  const mb = conn.mbmap;
+  const regs = mb.registers;
+  let ent = ENUMDOC.get(mb);
+  if (!ent || ent.regs !== regs) {
+    ent = { regs: regs, byKey: new Map() };
+    ENUMDOC.set(mb, ent);
+  }
+  const key = (func != null ? func : "") + ":" + addr;
+  if (ent.byKey.has(key)) return ent.byKey.get(key);
+  const doc = MU.docByAddress(conn, func, addr);
+  ent.byKey.set(key, doc);
+  return doc;
+}
+
+/// Enum options of a config poll row: { options: [{key, raw, label}], sig }.
+/// Cached per target; sig covers format, poll.enums and the map doc labels.
+function ruleEnumCtx(poll, addr) {
+  if (!poll || !window.EnumRules) return { options: [], sig: "" };
+  const fmt = poll.fmt || "u16";
+  if (!EnumRules.is16Fmt(fmt)) return { options: [], sig: "fmt:" + fmt };
+  const conn = cfg.connections.find((c) => c.id === poll.conn_id);
+  const doc = conn && conn.mbmap ? enumDocFor(conn, poll.func, addr) : null;
+  const docId = doc ? (doc.name || "") + "|" + (doc.address != null ? doc.address : "") : "";
+  const sig = fmt + "|" + JSON.stringify(poll.enums || {}) + "|" + docId + "|" +
+    (doc ? JSON.stringify(doc.enum_labels || {}) : "");
+  const key = poll.id + ":" + addr;
+  const hit = RULEENUM.cache.get(key);
+  if (hit && hit.sig === sig) return hit;
+  const options = EnumRules.enumOptions(poll, doc);
+  const ent = { options: options, sig: sig };
+  RULEENUM.cache.set(key, ent);
+  return ent;
+}
+
+function fillEnumSelect(sel, options, sig) {
+  if (!sel) return;
+  const fullSig = sig + "|" + window.LANG + "|" + t("enum_manual");
+  if (sel.dataset.sig === fullSig) return;
+  sel.dataset.sig = fullSig;
+  let html = `<option value="">${esc(t("enum_manual"))}</option>`;
+  for (const o of options) html += `<option value="${o.raw}">${esc(o.label)} (${o.raw})</option>`;
+  sel.innerHTML = html;
+}
+
+function enumSelSync(sel, input) {
+  if (!sel || !input) return;
+  const s = input.value;
+  let val = "";
+  if (s !== "" && s != null) {
+    const n = Number(s);
+    if (Number.isFinite(n) && [...sel.options].some((o) => o.value !== "" && Number(o.value) === n)) {
+      val = String(n);
+    }
+  }
+  sel.value = val;
+}
+
+function syncEnumSelection() {
+  enumSelSync($("rEnum"), $("rValue"));
+  enumSelSync($("rEnum2"), $("rValue2"));
+}
+
+function renderEnumPanel(ctx) {
+  const box = $("enumPanelRows");
+  if (!box) return;
+  const sig = ctx.sig + "|" + window.LANG;
+  if (ENUMPANEL.sig === sig) return;
+  ENUMPANEL.sig = sig;
+  box.innerHTML = ctx.options.map((o) =>
+    `<button type="button" class="bprow enrow" data-raw="${o.raw}" title="${esc(t("enum_row_title"))}">` +
+    `<span class="bpn mono">${o.raw}</span><span class="ep-label">${esc(o.label)}</span></button>`
+  ).join("");
+  for (const b of box.querySelectorAll(".enrow")) {
+    b.onclick = (ev) => {
+      const raw = b.dataset.raw;
+      const kind = $("rKind").value;
+      const range = kind === "in_range" || kind === "outside_range";
+      if (ev.shiftKey && range) $("rValue2").value = raw;
+      else $("rValue").value = raw;
+      syncEnumSelection();
+    };
+  }
+}
+
+function syncRuleEnumUI(tgt) {
+  const wrap = $("rEnumWrap"), wrap2 = $("rEnum2Wrap");
+  if (!wrap || !wrap2) return;
+  if (tgt === undefined) tgt = ruleSelTarget();
+  const kind = $("rKind").value;
+  const ctx = tgt ? ruleEnumCtx(tgt.poll, tgt.addr) : { options: [], sig: "" };
+  const opts = ctx.options;
+  const show = !!(opts.length && window.EnumRules && EnumRules.isEnumKind(kind));
+  const range = kind === "in_range" || kind === "outside_range";
+  wrap.hidden = !show;
+  wrap2.hidden = !(show && range);
+  const panel = $("enumPanel");
+  if (panel) panel.hidden = !show;
+  if (!show) return;
+  fillEnumSelect($("rEnum"), opts, ctx.sig);
+  fillEnumSelect($("rEnum2"), opts, ctx.sig);
+  const cnt = $("enumCount");
+  if (cnt) cnt.textContent = "(" + opts.length + ")";
+  renderEnumPanel(ctx);
+  syncEnumSelection();
+}
+
+/// Батч: по eq-ветке на каждое значение enum этого регистра; цвета/уровень/
+/// мигание — из текущей формы; уже существующие eq-значения пропускаются,
+/// лимит 32 ветки на регистр соблюдается (см. EnumRules.batchPlan).
+function batchEnumRules() {
+  const tgt = ruleSelTarget();
+  if (!tgt || !window.EnumRules) return;
+  const options = ruleEnumCtx(tgt.poll, tgt.addr).options;
+  if (!options.length) { footer(t("enum_batch_none"), true); return; }
+  const onTarget = cfg.rules.filter((r) => r.poll === tgt.pid && r.offset === tgt.offset);
+  const remaining = Math.max(0, 32 - onTarget.length);
+  const plan = EnumRules.batchPlan(options, onTarget.map((r) => r.cond), remaining);
+  const base = Date.now() % 100000;
+  const fg = $("rFg").value, bg = $("rBg").value;
+  const sev = $("rSeverity").value || null;
+  const blink = $("rBlink").checked;
+  plan.branches.forEach((b, i) => {
+    cfg.rules.push({
+      id: (base + i) % 100000,
+      name: b.label, poll: tgt.pid, offset: tgt.offset, cond: b.cond,
+      fg: fg, bg: bg, blink: blink, severity: sev,
+      message: b.label, text: b.label,
+    });
+  });
+  const parts = [tfmt("enum_batch_done", { n: plan.branches.length })];
+  if (plan.skipped) parts.push(tfmt("enum_batch_skipped", { n: plan.skipped }));
+  if (plan.limited) parts.push(tfmt("enum_batch_limited", { n: plan.limited }));
+  const msg = parts.join(" · ");
+  if (plan.branches.length) {
+    footer(msg);
+    renderRuleList();
+    apply();
+  } else {
+    footer(msg, plan.limited > 0);
+  }
 }
 
 /* ------------------------------------------------------ slave simulator -- */
@@ -5170,7 +5350,13 @@ function describe(c) {
   if (c.kind === "ascii") return `ASCII ${c.serial.port}${sl}`;
   return (KINDL[c.kind] || c.kind) + sl;
 }
-function condText(c, labels) {
+function condText(c, labels, enums) {
+  // Enum labels (v1.31): eq/ne/ranges read as «= Running (2)» when the
+  // register has an enum table; numeric fallback otherwise (see enum-rules.js).
+  if (window.EnumRules && c && c.kind !== "bit" && c.kind !== "always") {
+    const withEnum = EnumRules.formatCond(c, enums || []);
+    if (withEnum != null) return withEnum;
+  }
   switch (c.kind) {
     case "gt": return `> ${c.v}`; case "ge": return `≥ ${c.v}`; case "lt": return `< ${c.v}`; case "le": return `≤ ${c.v}`;
     case "eq": return `= ${c.v}`; case "ne": return `≠ ${c.v}`;
