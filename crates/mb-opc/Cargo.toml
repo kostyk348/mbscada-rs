@@ -3,7 +3,7 @@ name = "mb-opc"
 description = "OPC UA сервер mbSCADA: значение каждого тега как узел адресного пространства (чистый Rust, без OpenSSL)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [lib]
 name = "mb_opc"

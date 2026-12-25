@@ -25,7 +25,7 @@ default-members = [
 [workspace.package]
 version = "1.30.0"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 authors = ["Konstantin"]
 
 [workspace.dependencies]
