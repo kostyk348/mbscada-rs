@@ -1,0 +1,592 @@
+/// mbSCADA — the whole project in one take. Modbus master, SCADA, commissioning bench, formats, integrations.
+namespace bloodshot.mbscada_full
+
+priv const EN: bool = false
+
+priv const W: f32 = 1280.0
+priv const H: f32 = 720.0
+priv const BG: ui.Color = ui.Color.srgb(8u8, 12u8, 18u8, 1.0)
+priv const PANEL: ui.Color = ui.Color.srgb(15u8, 21u8, 30u8, 1.0)
+priv const PANEL2: ui.Color = ui.Color.srgb(19u8, 27u8, 38u8, 1.0)
+priv const EDGE: ui.Color = ui.Color.srgb(38u8, 52u8, 70u8, 1.0)
+priv const INK: ui.Color = ui.Color.srgb(232u8, 238u8, 246u8, 1.0)
+priv const BODY: ui.Color = ui.Color.srgb(190u8, 203u8, 219u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(148u8, 163u8, 181u8, 1.0)
+priv const BLUE: ui.Color = ui.Color.srgb(78u8, 161u8, 255u8, 1.0)
+priv const TEAL: ui.Color = ui.Color.srgb(91u8, 214u8, 164u8, 1.0)
+priv const AMBER: ui.Color = ui.Color.srgb(255u8, 180u8, 84u8, 1.0)
+priv const PINK: ui.Color = ui.Color.srgb(255u8, 107u8, 138u8, 1.0)
+priv const CTA: ui.Color = ui.Color.srgb(22u8, 84u8, 160u8, 1.0)
+
+priv const T_HOOK: u64 = 3200
+priv const T_MASTER: u64 = 7200
+priv const T_SCADA: u64 = 11200
+priv const T_COMM: u64 = 15200
+priv const T_DATA: u64 = 19200
+priv const T_INTEG: u64 = 24400
+priv const T_PLAT: u64 = 28200
+priv const T_END: u64 = 31000
+
+priv fn L(ru: str, en: str) -> str {
+    if EN { en.clone() } else { ru.clone() }
+}
+
+priv fn e(t: u64, at_ms: u64, dur_ms: u64) -> f32 {
+    bloodshot.ease_window(t, bloodshot.ms(at_ms), bloodshot.ms(dur_ms))
+}
+
+priv fn rr(x: f32, y: f32, w: f32, h: f32) -> ui.Rect {
+    ui.Rect.new(x, y, w, h)
+}
+
+priv fn box(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, r: f32, fill: ui.Color, border: ui.Color, bw: f32, alpha: f32) {
+    let _ = bloodshot.draw_panel_spec(mut v, key, rr(x, y, w, h), bloodshot.PanelSpec {
+        radius: r, fill: bloodshot.with_alpha(fill, alpha), border: bloodshot.with_alpha(border, alpha), border_w: bw
+    })
+}
+
+priv fn txt(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, s: str, x: f32, y: f32, size: f32, face: u8, c: ui.Color, alpha: f32, dy: f32) {
+    bloodshot.draw_text_spec(mut v, mut stage, key, s, bloodshot.TextSpec {
+        x: x, y: y + dy, size_pt: size, face: face, ink: bloodshot.with_alpha(c, alpha)
+    })
+}
+
+priv fn chip(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, label: str, x: f32, y: f32, w: f32, c: ui.Color, alpha: f32, dy: f32) {
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_p", rr(x, y + dy, w, 34.0), bloodshot.PanelSpec {
+        radius: 17.0, fill: bloodshot.with_alpha(PANEL, alpha), border: bloodshot.with_alpha(c, 0.55 * alpha), border_w: 1.0
+    })
+    txt(mut v, mut stage, "${key}_t", label, x + 15.0, y + dy + 8.0, 14.0, ui.FACE_MEDIUM, INK, alpha, 0.0)
+}
+
+priv fn badge(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, label: str, x: f32, y: f32, w: f32, c: ui.Color, alpha: f32, dy: f32) {
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_p", rr(x, y + dy, w, 29.0), bloodshot.PanelSpec {
+        radius: 14.5, fill: bloodshot.with_alpha(BG, 0.92 * alpha), border: bloodshot.with_alpha(c, 0.75 * alpha), border_w: 1.0
+    })
+    txt(mut v, mut stage, "${key}_t", label, x + 12.0, y + dy + 7.0, 12.0, ui.FACE_MONO, INK, alpha, 0.0)
+}
+
+priv fn header(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, scene_ms: u64, tag: str) {
+    let p = e(t, scene_ms + 20, 320)
+    txt(mut v, mut stage, "hdr_wm", "mbSCADA", 56.0, 28.0, 16.0, ui.FACE_SEMIBOLD, INK, 0.90, 0.0)
+    txt(mut v, mut stage, "hdr_v", "v1.31.0", 1156.0, 32.0, 13.0, ui.FACE_MONO, MUTED, 0.85, 0.0)
+    txt(mut v, mut stage, "hdr_tag", tag, 56.0 - (1.0 - p) * 10.0, 76.0, 13.0, ui.FACE_MONO, BLUE, p, 0.0)
+}
+
+priv fn imgcard(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, slot: u32, key: str, ox: f32, oy: f32, alpha: f32) {
+    let cx = 612.0 + ox
+    let cy = 196.0 + oy
+    box(mut v, "${key}_c", cx, cy, 616.0, 391.0, 18.0, PANEL, EDGE, 1.0, alpha)
+    stage.image(slot, rr(cx + 8.0, cy + 8.0, 600.0, 375.0), alpha)
+}
+
+priv fn progress(mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    let p = bloodshot.ramp(t, 0u64, bloodshot.ms(T_END))
+    let _ = bloodshot.draw_panel_spec(mut v, "pg_bg", rr(56.0, 699.0, 1168.0, 3.0), bloodshot.PanelSpec {
+        radius: 1.5, fill: bloodshot.with_alpha(EDGE, 1.0)
+    })
+    let fw = 1.0 + 1167.0 * p
+    let _ = bloodshot.draw_panel_spec(mut v, "pg_fill", rr(56.0, 699.0, fw, 3.0), bloodshot.PanelSpec {
+        radius: 1.5, fill: BLUE
+    })
+    for i in 0..6 {
+        let at = if i == 0 { T_HOOK } else if i == 1 { T_MASTER } else if i == 2 { T_SCADA } else if i == 3 { T_COMM } else if i == 4 { T_DATA } else { T_INTEG }
+        let x = 56.0 + 1168.0 * (at.to_f32() / T_END.to_f32())
+        let _ = bloodshot.draw_panel_spec(mut v, "pg_t${i}", rr(x - 1.0, 697.0, 2.0, 5.0), bloodshot.PanelSpec {
+            fill: bloodshot.with_alpha(EDGE, 0.9)
+        })
+    }
+}
+
+priv fn with_alpha_c(c: ui.Color, a: f32) -> ui.Color {
+    bloodshot.with_alpha(c, a)
+}
+
+priv fn node(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, x: f32, y: f32, num: str, title: str, sub: str, accent: ui.Color, alpha: f32, dx: f32) {
+    if alpha <= 0.005 { return }
+    box(mut v, "${key}_p", x + dx, y, 272.0, 78.0, 14.0, PANEL, accent, 0.6, alpha)
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_bar", rr(x + dx + 1.0, y + 16.0, 3.0, 46.0), bloodshot.PanelSpec {
+        radius: 1.5, fill: bloodshot.with_alpha(accent, 0.9 * alpha)
+    })
+    txt(mut v, mut stage, "${key}_n", num, x + dx + 234.0, y + 13.0, 11.0, ui.FACE_MONO, MUTED, 0.8 * alpha, 0.0)
+    txt(mut v, mut stage, "${key}_t", title, x + dx + 20.0, y + 13.0, 17.0, ui.FACE_SEMIBOLD, INK, alpha, 0.0)
+    txt(mut v, mut stage, "${key}_s", sub, x + dx + 20.0, y + 43.0, 12.0, ui.FACE_MONO, BODY, 0.90 * alpha, 0.0)
+}
+
+// 00 · Hook
+priv fn draw_hook(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let base = 0u64
+    let title_p = e(t, base + 0, 460)
+    let sk = bloodshot.Sketch.new()
+    let line_p = e(t, base + 120, 620)
+    let st = ui.canvas.StrokeStyle { width: 3.0, ink: BLUE, caps: ui.CAP_ROUND }
+    sk.line(ui.canvas.Pt.new(64.0, 282.0), ui.canvas.Pt.new(64.0 + 112.0 * line_p, 282.0), st)
+    let st2 = ui.canvas.StrokeStyle { width: 2.0, ink: with_alpha_c(EDGE, 0.9), caps: ui.CAP_ROUND }
+    sk.line(ui.canvas.Pt.new(1080.0, 224.0), ui.canvas.Pt.new(1080.0, 464.0), st2)
+    v.canvas("hk_lines", ui.Size { w: W, h: H }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+
+    txt(mut v, mut stage, "hk_eyebrow", "CLEAN-ROOM · RUST · OPEN SOURCE", 64.0, 84.0, 13.0, ui.FACE_MONO, MUTED, 0.92, 0.0)
+    txt(mut v, mut stage, "hk_title", "mbSCADA", 60.0 - (1.0 - title_p) * 14.0, 124.0, 124.0, ui.FACE_BOLD, INK, 1.0, 0.0)
+    txt(mut v, mut stage, "hk_tag", L("Modbus-мастер. SCADA. Пусконаладка. Интеграции.", "Modbus master. SCADA. Commissioning. Integrations."), 64.0, 314.0, 26.0, ui.FACE_MEDIUM, INK, 0.96, (1.0 - e(t, base + 260, 460)) * 12.0)
+    txt(mut v, mut stage, "hk_sub", L("Всё в одном exe ~6 МБ — от RS-485 до OPC UA и MCP для ИИ.", "Everything in one ~6 MB exe — from RS-485 to OPC UA and MCP for AI."), 64.0, 356.0, 19.0, ui.FACE_REGULAR, BODY, 0.94, (1.0 - e(t, base + 380, 460)) * 12.0)
+
+    let c1 = e(t, base + 760, 380)
+    let c2 = e(t, base + 870, 380)
+    let c3 = e(t, base + 980, 380)
+    let c4 = e(t, base + 1090, 380)
+    chip(mut v, mut stage, "hk_c1", L("32 релиза", "32 releases"), 64.0, 420.0, 148.0, BLUE, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "hk_c2", L("325 тестов", "325 tests"), 222.0, 420.0, 148.0, TEAL, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "hk_c3", L("8 крейтов", "8 crates"), 380.0, 420.0, 140.0, AMBER, c3, (1.0 - c3) * 10.0)
+    chip(mut v, mut stage, "hk_c4", L("4 языка", "4 languages"), 530.0, 420.0, 130.0, PINK, c4, (1.0 - c4) * 10.0)
+    txt(mut v, mut stage, "hk_plats", "Windows · Linux · macOS · Web (wasm)", 64.0, 478.0, 14.0, ui.FACE_MONO, MUTED, 0.9, 0.0)
+    txt(mut v, mut stage, "hk_lic", L("v1.31.0 · MITPA-1.3 · без телеметрии и облака", "v1.31.0 · MITPA-1.3 · no telemetry, no cloud"), 64.0, 502.0, 14.0, ui.FACE_MONO, MUTED, 0.75, 0.0)
+
+    let p0 = e(t, base + 460, 420)
+    let p1 = e(t, base + 620, 420)
+    let p2 = e(t, base + 780, 420)
+    let p3 = e(t, base + 940, 420)
+    let nodes_y: [f32; 4] = [146.0, 252.0, 358.0, 464.0]
+    let pkt = e(t, base + 1320, 420)
+    if pkt > 0.02 {
+        let cyc = ((t % bloodshot.ms(1150)).to_f32()) / bloodshot.ms(1150).to_f32()
+        let tri = if cyc < 0.5 { cyc * 2.0 } else { 2.0 - cyc * 2.0 }
+        let py = 224.0 + 240.0 * tri
+        let _ = bloodshot.draw_panel_spec(mut v, "hk_pkt_g", rr(1072.0, py - 8.0, 16.0, 16.0), bloodshot.PanelSpec {
+            radius: 8.0, fill: bloodshot.with_alpha(TEAL, 0.18 * pkt)
+        })
+        let _ = bloodshot.draw_panel_spec(mut v, "hk_pkt", rr(1076.0, py - 4.0, 8.0, 8.0), bloodshot.PanelSpec {
+            radius: 4.0, fill: bloodshot.with_alpha(TEAL, 0.95 * pkt)
+        })
+    }
+    node(mut v, mut stage, "hk_n0", 944.0, nodes_y[0], "01", L("ПОЛЕ", "FIELD"), "Modbus TCP · RTU · RS-485 · ASCII", BLUE, p0, (1.0 - p0) * 22.0)
+    node(mut v, mut stage, "hk_n1", 944.0, nodes_y[1], "02", L("ДВИЖОК", "ENGINE"), L("опросы · запись · вычисления", "polls · writes · computed tags"), TEAL, p1, (1.0 - p1) * 22.0)
+    node(mut v, mut stage, "hk_n2", 944.0, nodes_y[2], "03", L("РАБОЧЕЕ МЕСТО", "WORKSPACE"), L("таблицы · схема · аварии", "tables · mimic · alarms"), AMBER, p2, (1.0 - p2) * 22.0)
+    node(mut v, mut stage, "hk_n3", 944.0, nodes_y[3], "04", L("НАРУЖУ", "OUTBOUND"), "OPC UA · MQTT · MCP", PINK, p3, (1.0 - p3) * 22.0)
+}
+
+// 01 · Master
+priv fn draw_master(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_HOOK
+    header(mut v, mut stage, t, s, L("01 / 06 · МАСТЕР", "01 / 06 · MASTER"))
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "m_h1", L("Пять транспортов —", "Five transports —"), 56.0, 124.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    txt(mut v, mut stage, "m_h2", L("один движок", "one engine"), 56.0, 180.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    let b = e(t, s + 220, 420)
+    txt(mut v, mut stage, "m_b1", "Modbus TCP · RTU over TCP · Serial RTU/RS-485 ·", 56.0, 264.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "m_b2", "Serial ASCII · ASCII over TCP.", 56.0, 292.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "m_b3", L("Функции 01–04 и запись 05/06/0F/10, 33 формата,", "Functions 01–04 and writes 05/06/0F/10, 33 formats,"), 56.0, 320.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "m_b4", L("масштабирование, период опроса от 20 мс.", "scaling, poll period from 20 ms."), 56.0, 348.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    let c1 = e(t, s + 430, 360)
+    let c2 = e(t, s + 530, 360)
+    let c3 = e(t, s + 630, 360)
+    chip(mut v, mut stage, "m_c1", L("5 транспортов", "5 transports"), 56.0, 414.0, 170.0, BLUE, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "m_c2", L("33 формата", "33 formats"), 236.0, 414.0, 150.0, TEAL, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "m_c3", L("от 20 мс", "from 20 ms"), 396.0, 414.0, 140.0, AMBER, c3, (1.0 - c3) * 10.0)
+    let im = e(t, s + 160, 480)
+    imgcard(mut v, mut stage, 1u32, "m_img", (1.0 - im) * 26.0, (1.0 - im) * 10.0, im)
+    txt(mut v, mut stage, "m_cap", L("Котельная — контроллер ТП · 2 опроса · 0 ошибок", "Boiler house — PLC · 2 polls · 0 errors"), 620.0, 602.0, 12.5, ui.FACE_MONO, MUTED, 0.88 * im, 0.0)
+}
+
+// 02 · SCADA
+priv fn draw_scada(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_MASTER
+    header(mut v, mut stage, t, s, "02 / 06 · SCADA")
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "s_h1", L("Схема. Правила.", "Mimic. Rules."), 56.0, 124.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    txt(mut v, mut stage, "s_h2", L("Аварии.", "Alarms."), 56.0, 180.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    let b = e(t, s + 220, 420)
+    txt(mut v, mut stage, "s_b1", L("Перетаскиваемая мнемосхема: дуги, тренды, лампы,", "Drag-and-drop mimic: gauges, trends, lamps,"), 56.0, 264.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "s_b2", L("ползунки, клапаны, трубы, баки, искры, текст.", "sliders, valves, pipes, tanks, sparks, text."), 56.0, 292.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "s_b3", L("До 32 ветвей правил на регистр — цвет, текст,", "Up to 32 rule branches per register — colour, text,"), 56.0, 320.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "s_b4", L("мигание. Панель аварий по ISA-18.2.", "blink. Alarm panel by ISA-18.2."), 56.0, 348.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    let c1 = e(t, s + 430, 360)
+    let c2 = e(t, s + 530, 360)
+    let c3 = e(t, s + 630, 360)
+    chip(mut v, mut stage, "s_c1", L("32 ветви", "32 branches"), 56.0, 414.0, 150.0, BLUE, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "s_c2", L("ΔT вычисляется", "ΔT computed"), 216.0, 414.0, 160.0, TEAL, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "s_c3", "ISA-18.2", 386.0, 414.0, 132.0, AMBER, c3, (1.0 - c3) * 10.0)
+    let im = e(t, s + 160, 480)
+    imgcard(mut v, mut stage, 2u32, "s_img", (1.0 - im) * 26.0, (1.0 - im) * 10.0, im)
+    let q1 = e(t, s + 860, 380)
+    let q2 = e(t, s + 980, 380)
+    badge(mut v, mut stage, "s_q1", L("Темп. подачи 67.3 °C", "Flow temp 67.3 °C"), 620.0, 598.0, 208.0, AMBER, q1, (1.0 - q1) * 8.0)
+    badge(mut v, mut stage, "s_q2", "ΔT 19.0 °C", 836.0, 598.0, 134.0, TEAL, q2, (1.0 - q2) * 8.0)
+    txt(mut v, mut stage, "s_cap", L("Схема (SCADA) · 2 активные аварии", "Mimic (SCADA) · 2 active alarms"), 620.0, 638.0, 12.5, ui.FACE_MONO, MUTED, 0.88 * im, 0.0)
+}
+
+// 03 · Commissioning
+priv fn draw_comm(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_SCADA
+    header(mut v, mut stage, t, s, L("03 / 06 · ПУСКОНАЛАДКА", "03 / 06 · COMMISSIONING"))
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "k_h1", L("Пусконаладка", "Commissioning"), 56.0, 124.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    txt(mut v, mut stage, "k_h2", L("без железа", "without hardware"), 56.0, 180.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    let b = e(t, s + 220, 420)
+    txt(mut v, mut stage, "k_b1", L("Встроенный Modbus-slave: TCP, RTU/TCP и Serial.", "Built-in Modbus slave: TCP, RTU/TCP and Serial."), 56.0, 264.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "k_b2", L("До 64 ID на шине: задержка, тишина, exception 02.", "Up to 64 IDs on the bus: delay, silence, exception 02."), 56.0, 292.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "k_b3", L("Сканер Slave ID и скоростей, сырой монитор кадров,", "Bus scanner for IDs and baud rates, raw frame monitor,"), 56.0, 320.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "k_b4", L("автогенерация sine / ramp / noise — до выезда.", "sine / ramp / noise generation — before the site visit."), 56.0, 348.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    let c1 = e(t, s + 430, 360)
+    let c2 = e(t, s + 530, 360)
+    let c3 = e(t, s + 630, 360)
+    chip(mut v, mut stage, "k_c1", "64 ID", 56.0, 414.0, 110.0, BLUE, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "k_c2", L("3 режима ошибок", "3 error modes"), 176.0, 414.0, 200.0, AMBER, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "k_c3", "FC1–4 · FC17", 386.0, 414.0, 152.0, TEAL, c3, (1.0 - c3) * 10.0)
+    let im = e(t, s + 160, 480)
+    imgcard(mut v, mut stage, 3u32, "k_img", (1.0 - im) * 26.0, (1.0 - im) * 10.0, im)
+    let q1 = e(t, s + 860, 380)
+    let q2 = e(t, s + 960, 380)
+    let q3 = e(t, s + 1060, 380)
+    badge(mut v, mut stage, "k_q1", "ID 1 · ok", 620.0, 598.0, 124.0, TEAL, q1, (1.0 - q1) * 8.0)
+    badge(mut v, mut stage, "k_q2", L("ID 2 · тишина 350 мс", "ID 2 · silent 350 ms"), 752.0, 598.0, 196.0, AMBER, q2, (1.0 - q2) * 8.0)
+    badge(mut v, mut stage, "k_q3", "ID 3 · exception 02", 956.0, 598.0, 196.0, PINK, q3, (1.0 - q3) * 8.0)
+    txt(mut v, mut stage, "k_cap", L("Slave-симулятор · 3 устройства на шине · 1 клиент", "Slave simulator · 3 devices on the bus · 1 client"), 620.0, 638.0, 12.5, ui.FACE_MONO, MUTED, 0.88 * im, 0.0)
+}
+
+// 04 · Formats and data
+priv fn draw_data(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_COMM
+    header(mut v, mut stage, t, s, L("04 / 06 · ФОРМАТЫ И ДАННЫЕ", "04 / 06 · FORMATS & DATA"))
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "d_h1", ".mbp, .mbw,", 56.0, 124.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    txt(mut v, mut stage, "d_h2", ".mbmap v2", 56.0, 180.0, 46.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    let b = e(t, s + 220, 420)
+    txt(mut v, mut stage, "d_b1", L("Файлы Modbus Poll — байт-в-байт: parse → write", "Modbus Poll files — byte-exact: parse → write"), 56.0, 264.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "d_b2", L("возвращает исходные байты. .mbmap v2: 17 новых", "returns the original bytes. .mbmap v2: 17 new"), 56.0, 292.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "d_b3", L("форматов, биты, enum-значения, описания регистров,", "formats, bits, enums, register descriptions,"), 56.0, 320.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "d_b4", L("поиск по карте — и выбор enum в правилах.", "map search — and enum choices in the rule editor."), 56.0, 348.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    let c1 = e(t, s + 430, 360)
+    let c2 = e(t, s + 530, 360)
+    let c3 = e(t, s + 630, 360)
+    chip(mut v, mut stage, "d_c1", "byte-exact", 56.0, 414.0, 132.0, BLUE, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "d_c2", ".mbmap v2", 198.0, 414.0, 138.0, TEAL, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "d_c3", "enum → rules", 346.0, 414.0, 160.0, AMBER, c3, (1.0 - c3) * 10.0)
+    let im = e(t, s + 160, 480)
+    imgcard(mut v, mut stage, 4u32, "d_img", (1.0 - im) * 26.0, (1.0 - im) * 10.0, im)
+    let ins = e(t, s + 720, 460)
+    if ins > 0.005 {
+        let ix = 556.0 + (1.0 - ins) * 22.0
+        let iy = 458.0 + (1.0 - ins) * 14.0
+        box(mut v, "d_ins_c", ix, iy, 304.0, 195.0, 14.0, PANEL, AMBER, 0.65, ins)
+        stage.image(5u32, rr(ix + 6.0, iy + 6.0, 292.0, 182.5), ins)
+    }
+    txt(mut v, mut stage, "d_cap", L("Браузер карты .mbmap · enum-значения в правилах", ".mbmap browser · enum values in rules"), 620.0, 662.0, 12.5, ui.FACE_MONO, MUTED, 0.88 * im, 0.0)
+}
+
+// 05 · Integrations diagram
+priv fn draw_integ(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_DATA
+    header(mut v, mut stage, t, s, L("05 / 06 · ИНТЕГРАЦИИ", "05 / 06 · INTEGRATIONS"))
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "i_h", L("Наружу — открытыми протоколами", "Outbound — open protocols"), 56.0, 114.0, 41.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 14.0)
+    txt(mut v, mut stage, "i_sub", L("OPC UA · MQTT / Sparkplug B · Evidence JSON → MCP · пресеты SunSpec", "OPC UA · MQTT / Sparkplug B · Evidence JSON → MCP · SunSpec presets"), 56.0, 166.0, 16.0, ui.FACE_MONO, MUTED, 0.9 * h, 0.0)
+
+    let sk = bloodshot.Sketch.new()
+    let p_in = e(t, s + 600, 420)
+    let p_eng = e(t, s + 760, 420)
+    let p_vert = e(t, s + 900, 480)
+    let p_top = e(t, s + 1040, 380)
+    let p_mid = e(t, s + 1120, 380)
+    let p_bot = e(t, s + 1200, 380)
+    stroke_line(mut sk, 226.0, 450.0, 270.0, 450.0, 0.0, 1.0, p_in, BLUE, p_in)
+    arrow(mut sk, 264.0, 450.0, 0.0, p_in, BLUE, p_in)
+    stroke_line(mut sk, 500.0, 450.0, 640.0, 450.0, 0.0, 1.0, p_eng, BLUE, 0.8)
+    stroke_line(mut sk, 640.0, 280.0, 640.0, 584.0, 0.0, 1.0, p_vert, EDGE, 0.95)
+    stroke_line(mut sk, 640.0, 280.0, 790.0, 280.0, 0.0, 1.0, p_top, BLUE, p_top)
+    arrow(mut sk, 784.0, 280.0, 0.0, p_top, BLUE, p_top)
+    stroke_line(mut sk, 640.0, 432.0, 790.0, 432.0, 0.0, 1.0, p_mid, TEAL, p_mid)
+    arrow(mut sk, 784.0, 432.0, 0.0, p_mid, TEAL, p_mid)
+    stroke_line(mut sk, 640.0, 584.0, 790.0, 584.0, 0.0, 1.0, p_bot, AMBER, p_bot)
+    arrow(mut sk, 784.0, 584.0, 0.0, p_bot, AMBER, p_bot)
+    v.canvas("ig_lines", ui.Size { w: W, h: H }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+
+    let pa = e(t, s + 1560, 420)
+    pkt(mut v, "ig_pk1", 640.0, 280.0, 790.0, 280.0, t, 0u64, BLUE, pa)
+    pkt(mut v, "ig_pk2", 640.0, 432.0, 790.0, 432.0, t, 420u64, TEAL, pa)
+    pkt(mut v, "ig_pk3", 640.0, 584.0, 790.0, 584.0, t, 840u64, AMBER, pa)
+    pkt_h(mut v, "ig_pk4", 500.0, 640.0, 450.0, t, 260u64, BLUE, pa)
+    pkt_h(mut v, "ig_pk5", 226.0, 270.0, 450.0, t, 0u64, BLUE, pa)
+
+    let pf = e(t, s + 120, 380)
+    if pf > 0.005 {
+        let x = 56.0 + (1.0 - pf) * 16.0
+        box(mut v, "ig_f", x, 404.0, 170.0, 92.0, 14.0, PANEL, BLUE, 0.6, pf)
+        let _ = bloodshot.draw_panel_spec(mut v, "ig_fb", rr(x + 1.0, 420.0, 3.0, 60.0), bloodshot.PanelSpec { radius: 1.5, fill: bloodshot.with_alpha(BLUE, 0.9 * pf) })
+        txt(mut v, mut stage, "ig_ft", L("ПОЛЕ", "FIELD"), x + 18.0, 418.0, 18.0, ui.FACE_SEMIBOLD, INK, pf, 0.0)
+        txt(mut v, mut stage, "ig_fs1", "Modbus TCP · RTU", x + 18.0, 448.0, 11.5, ui.FACE_MONO, BODY, 0.86 * pf, 0.0)
+        txt(mut v, mut stage, "ig_fs2", "RS-485 · ASCII", x + 18.0, 466.0, 11.5, ui.FACE_MONO, BODY, 0.86 * pf, 0.0)
+    }
+
+    let pe = e(t, s + 280, 400)
+    if pe > 0.005 {
+        let x = 270.0 + (1.0 - pe) * 14.0
+        box(mut v, "ig_e", x, 352.0, 230.0, 196.0, 16.0, PANEL, BLUE, 0.75, pe)
+        let _ = bloodshot.draw_panel_spec(mut v, "ig_eb", rr(x + 1.0, 376.0, 3.0, 148.0), bloodshot.PanelSpec { radius: 1.5, fill: bloodshot.with_alpha(BLUE, 0.95 * pe) })
+        txt(mut v, mut stage, "ig_et", "mb-engine", x + 22.0, 372.0, 25.0, ui.FACE_SEMIBOLD, INK, pe, 0.0)
+        txt(mut v, mut stage, "ig_er", "RUST", x + 166.0, 380.0, 10.0, ui.FACE_MONO, TEAL, 0.85 * pe, 0.0)
+        txt(mut v, mut stage, "ig_e1", L("опросы 01–04", "polls 01–04"), x + 22.0, 418.0, 12.5, ui.FACE_MONO, BODY, 0.9 * pe, 0.0)
+        txt(mut v, mut stage, "ig_e2", L("запись 05/06/0F/10", "writes 05/06/0F/10"), x + 22.0, 442.0, 12.5, ui.FACE_MONO, BODY, 0.9 * pe, 0.0)
+        txt(mut v, mut stage, "ig_e3", L("правила · тэги · архив", "rules · tags · archive"), x + 22.0, 466.0, 12.5, ui.FACE_MONO, BODY, 0.9 * pe, 0.0)
+        txt(mut v, mut stage, "ig_e4", L("5 транспортов · 33 формата", "5 transports · 33 formats"), x + 22.0, 490.0, 12.5, ui.FACE_MONO, BODY, 0.9 * pe, 0.0)
+        txt(mut v, mut stage, "ig_e5", L("+ пресеты SunSpec", "+ SunSpec presets"), x + 22.0, 514.0, 11.5, ui.FACE_MONO, TEAL, 0.82 * pe, 0.0)
+    }
+
+    let pn0 = e(t, s + 1320, 380)
+    let pn1 = e(t, s + 1500, 380)
+    let pn2 = e(t, s + 1680, 380)
+    right_node(mut v, mut stage, "ig_r0", 790.0, 236.0, "OPC UA · mb-opc", L("SCADA / MES · :4840 · запись и качество", "SCADA / MES · :4840 · writes & quality"), BLUE, pn0)
+    right_node(mut v, mut stage, "ig_r1", 790.0, 388.0, "MQTT 3.1.1 · Sparkplug B", L("брокер · публикация по изменению · QoS 0", "broker · publish on change · QoS 0"), TEAL, pn1)
+    right_node(mut v, mut stage, "ig_r2", 790.0, 540.0, "Evidence JSON → mb-mcp", L("AI-агент · 5 read-only tools · stdio", "AI agent · 5 read-only tools · stdio"), AMBER, pn2)
+
+    let f = e(t, s + 2400, 460)
+    txt(mut v, mut stage, "ig_foot", L("Пакет улик отвечает на вопрос «датчик, slave или шина?» — без логов и догадок.", "The evidence pack answers “sensor, slave or bus?” — no log digging."), 56.0, 656.0, 15.0, ui.FACE_MEDIUM, TEAL, 0.92 * f, (1.0 - f) * 8.0)
+}
+
+priv fn stroke_line(mut sk: bloodshot.Sketch, x0: f32, y0: f32, x1: f32, y1: f32, s0: f32, s1: f32, p: f32, c: ui.Color, alpha: f32) {
+    if p <= 0.005 || alpha <= 0.005 { return }
+    let a = ui.canvas.Pt.new(x0, y0)
+    let b = ui.canvas.Pt.new(x1, y1)
+    let st = ui.canvas.StrokeStyle { width: 2.4, ink: bloodshot.with_alpha(c, 0.78 * alpha), caps: ui.CAP_ROUND }
+    let pts: [ui.canvas.Pt; 2] = [a, b]
+    bloodshot.Sketch.path(mut sk, pts, false, 0.0, s0, p, st)
+}
+
+priv fn arrow(mut sk: bloodshot.Sketch, tip_x: f32, tip_y: f32, dir: f32, p: f32, c: ui.Color, alpha: f32) {
+    if p <= 0.05 || alpha <= 0.005 { return }
+    bloodshot.Sketch.arrow_head(mut sk, ui.canvas.Pt.new(tip_x, tip_y), dir, 8.0, 2.4, bloodshot.with_alpha(c, 0.88 * alpha), p)
+}
+
+priv fn right_node(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, x: f32, y: f32, title: str, sub: str, accent: ui.Color, alpha: f32) {
+    if alpha <= 0.005 { return }
+    let dx = (1.0 - alpha) * 22.0
+    box(mut v, "${key}_p", x + dx, y, 430.0, 88.0, 15.0, PANEL, accent, 0.65, alpha)
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_bar", rr(x + dx + 1.0, y + 16.0, 3.0, 56.0), bloodshot.PanelSpec { radius: 1.5, fill: bloodshot.with_alpha(accent, 0.95 * alpha) })
+    txt(mut v, mut stage, "${key}_t", title, x + dx + 22.0, y + 16.0, 21.0, ui.FACE_SEMIBOLD, INK, alpha, 0.0)
+    txt(mut v, mut stage, "${key}_s", sub, x + dx + 22.0, y + 50.0, 12.5, ui.FACE_MONO, BODY, 0.88 * alpha, 0.0)
+}
+
+priv fn pkt(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x0: f32, y0: f32, x1: f32, y1: f32, t: u64, off_ms: u64, c: ui.Color, pa: f32) {
+    if pa <= 0.005 { return }
+    let cyc = ((t + bloodshot.ms(off_ms)) % bloodshot.ms(1250)).to_f32() / bloodshot.ms(1250).to_f32()
+    let tri = if cyc < 0.5 { cyc * 2.0 } else { 2.0 - cyc * 2.0 }
+    let x = x0 + (x1 - x0) * tri
+    let y = y0 + (y1 - y0) * tri
+    let a = 0.35 + 0.65 * std.f32.sin(tri * 3.14159265)
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_g", rr(x - 10.0, y - 10.0, 20.0, 20.0), bloodshot.PanelSpec {
+        radius: 10.0, fill: bloodshot.with_alpha(c, 0.16 * pa)
+    })
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_c", rr(x - 4.0, y - 4.0, 8.0, 8.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: bloodshot.with_alpha(bloodshot.mix_color(c, INK, 0.45), a * pa)
+    })
+}
+
+priv fn pkt_h(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x0: f32, x1: f32, y: f32, t: u64, off_ms: u64, c: ui.Color, pa: f32) {
+    pkt(mut v, key, x0, y, x1, y, t, off_ms, c, pa)
+}
+
+// 06 · Under the hood
+priv fn draw_platform(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_INTEG
+    header(mut v, mut stage, t, s, L("06 / 06 · ПОД КАПОТОМ", "06 / 06 · UNDER THE HOOD"))
+    let h = e(t, s + 50, 420)
+    txt(mut v, mut stage, "p_h1", L("Чистый Rust.", "Pure Rust."), 56.0, 124.0, 44.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    txt(mut v, mut stage, "p_h2", L("8 крейтов.", "8 crates."), 56.0, 178.0, 44.0, ui.FACE_SEMIBOLD, INK, h, (1.0 - h) * 16.0)
+    let b = e(t, s + 220, 420)
+    txt(mut v, mut stage, "p_b1", L("Один exe ~6 МБ, без OpenSSL и лишних зависимостей.", "One ~6 MB exe, no OpenSSL, no extra dependencies."), 56.0, 262.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "p_b2", L("Tauri 2 + ванильный JS; 225 Rust + 100 UI-тестов.", "Tauri 2 + vanilla JS; 225 Rust + 100 UI tests."), 56.0, 290.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    txt(mut v, mut stage, "p_b3", L("4 языка, 2 темы, масштаб 80–200%, клавиатура.", "4 languages, 2 themes, 80–200% scale, keyboard."), 56.0, 318.0, 19.0, ui.FACE_REGULAR, BODY, 0.95 * b, (1.0 - b) * 12.0)
+    let c1 = e(t, s + 420, 360)
+    let c2 = e(t, s + 520, 360)
+    let c3 = e(t, s + 620, 360)
+    chip(mut v, mut stage, "p_c1", L("325 тестов", "325 tests"), 56.0, 378.0, 160.0, TEAL, c1, (1.0 - c1) * 10.0)
+    chip(mut v, mut stage, "p_c2", L("4 языка", "4 languages"), 226.0, 378.0, 145.0, BLUE, c2, (1.0 - c2) * 10.0)
+    chip(mut v, mut stage, "p_c3", L("2 темы", "2 themes"), 381.0, 378.0, 130.0, AMBER, c3, (1.0 - c3) * 10.0)
+
+    let r0 = e(t, s + 260, 360)
+    let r1 = e(t, s + 340, 360)
+    let r2 = e(t, s + 420, 360)
+    let r3 = e(t, s + 500, 360)
+    let r4 = e(t, s + 580, 360)
+    let r5 = e(t, s + 660, 360)
+    let r6 = e(t, s + 740, 360)
+    let r7 = e(t, s + 820, 360)
+    crate(mut v, mut stage, "c0", 612.0, 124.0, "mb-proto", "Modbus TCP / RTU / ASCII", BLUE, r0)
+    crate(mut v, mut stage, "c1", 920.0, 124.0, "mb-format", ".mbp · .mbw · .mbmap", TEAL, r1)
+    crate(mut v, mut stage, "c2", 612.0, 192.0, "mb-engine", L("опросы · правила · архив", "polls · rules · archive"), BLUE, r2)
+    crate(mut v, mut stage, "c3", 920.0, 192.0, "mb-sim", L("slave · сканер · монитор", "slave · scanner · monitor"), TEAL, r3)
+    crate(mut v, mut stage, "c4", 612.0, 260.0, "mb-mqtt", "MQTT 3.1.1 · Sparkplug B", AMBER, r4)
+    crate(mut v, mut stage, "c5", 920.0, 260.0, "mb-opc", L("OPC UA сервер", "OPC UA server"), AMBER, r5)
+    crate(mut v, mut stage, "c6", 612.0, 328.0, "mb-mcp", "evidence · 5 tools", PINK, r6)
+    crate(mut v, mut stage, "c7", 920.0, 328.0, "mb-wasm", L("движок в браузере", "engine in the browser"), PINK, r7)
+
+    let pl = e(t, s + 1150, 420)
+    txt(mut v, mut stage, "p_plat", "Windows · Linux x64/arm64 · macOS · Web (wasm)", 612.0, 430.0, 16.0, ui.FACE_MEDIUM, INK, 0.95 * pl, (1.0 - pl) * 10.0)
+    txt(mut v, mut stage, "p_foot", L("33 ассета · SHA256SUMS · minisign · CI: 4 раннера", "33 assets · SHA256SUMS · minisign · CI: 4 runners"), 612.0, 460.0, 13.0, ui.FACE_MONO, MUTED, 0.82 * pl, 0.0)
+}
+
+priv fn crate(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, x: f32, y: f32, name: str, role: str, accent: ui.Color, alpha: f32) {
+    if alpha <= 0.005 { return }
+    let dx = (1.0 - alpha) * 16.0
+    box(mut v, "${key}_p", x + dx, y, 290.0, 52.0, 12.0, PANEL2, EDGE, 0.8, alpha)
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_bar", rr(x + dx + 1.0, y + 12.0, 3.0, 28.0), bloodshot.PanelSpec { radius: 1.5, fill: bloodshot.with_alpha(accent, 0.95 * alpha) })
+    txt(mut v, mut stage, "${key}_n", name, x + dx + 16.0, y + 7.0, 15.0, ui.FACE_SEMIBOLD, INK, alpha, 0.0)
+    txt(mut v, mut stage, "${key}_r", role, x + dx + 16.0, y + 28.0, 11.0, ui.FACE_MONO, MUTED, 0.88 * alpha, 0.0)
+}
+
+// 07 · Outro
+priv fn draw_outro(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let s = T_PLAT
+    let title_p = e(t, s + 0, 460)
+    let sk = bloodshot.Sketch.new()
+    let lp = e(t, s + 80, 520)
+    let st = ui.canvas.StrokeStyle { width: 3.0, ink: TEAL, caps: ui.CAP_ROUND }
+    sk.line(ui.canvas.Pt.new(56.0, 276.0), ui.canvas.Pt.new(56.0 + 112.0 * lp, 276.0), st)
+    v.canvas("ot_lines", ui.Size { w: W, h: H }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+
+    txt(mut v, mut stage, "ot_eyebrow", "v1.31.0 · 2026", 56.0, 78.0, 13.0, ui.FACE_MONO, MUTED, 0.9, 0.0)
+    txt(mut v, mut stage, "ot_title", "mbSCADA", 52.0 - (1.0 - title_p) * 12.0, 120.0, 116.0, ui.FACE_BOLD, INK, 1.0, 0.0)
+    txt(mut v, mut stage, "ot_tag", L("Один exe. Всё под рукой.", "One exe. Everything local."), 56.0, 300.0, 30.0, ui.FACE_MEDIUM, INK, 0.96, (1.0 - e(t, s + 180, 420)) * 10.0)
+    txt(mut v, mut stage, "ot_sub", L("Modbus-мастер · SCADA · пусконаладка · интеграции", "Modbus master · SCADA · commissioning · integrations"), 56.0, 350.0, 18.0, ui.FACE_REGULAR, BODY, 0.92, 0.0)
+    txt(mut v, mut stage, "ot_url", "github.com/kostyk348/mbscada-rs", 56.0, 418.0, 26.0, ui.FACE_SEMIBOLD, BLUE, 0.96, 0.0)
+    txt(mut v, mut stage, "ot_rel", L("релиз v1.31.0 · Windows · Linux · macOS · Web", "release v1.31.0 · Windows · Linux · macOS · Web"), 56.0, 462.0, 16.0, ui.FACE_MONO, MUTED, 0.86, 0.0)
+
+    let btn = e(t, s + 380, 420)
+    if btn > 0.005 {
+        let bx = 56.0 + (1.0 - btn) * 12.0
+        let _ = bloodshot.draw_panel_spec(mut v, "ot_btn", rr(bx, 520.0, 238.0, 54.0), bloodshot.PanelSpec {
+            radius: 27.0, fill: bloodshot.with_alpha(CTA, 0.95 * btn), border: bloodshot.with_alpha(BLUE, btn), border_w: 1.0
+        })
+        txt(mut v, mut stage, "ot_btn_t", L("Скачать релиз", "Download release"), bx + 28.0, 536.0, 18.0, ui.FACE_SEMIBOLD, INK, 0.98 * btn, 0.0)
+        let _ = bloodshot.draw_panel_spec(mut v, "ot_btn2", rr(bx + 252.0, 520.0, 196.0, 54.0), bloodshot.PanelSpec {
+            radius: 27.0, fill: bloodshot.with_alpha(PANEL2, 0.98 * btn), border: bloodshot.with_alpha(BLUE, 0.55 * btn), border_w: 1.0
+        })
+        txt(mut v, mut stage, "ot_btn2_t", L("документация RU / EN", "docs RU / EN"), bx + 274.0, 538.0, 15.0, ui.FACE_MEDIUM, BODY, 0.95 * btn, 0.0)
+    }
+    txt(mut v, mut stage, "ot_cred", L("Спасибо nobrega8 за .mbmap v2 и всем, кто ловил баги.", "Thanks to nobrega8 for .mbmap v2 and everyone who caught bugs."), 56.0, 628.0, 13.0, ui.FACE_MONO, MUTED, 0.72, 0.0)
+
+    let g0 = e(t, s + 520, 380)
+    let g1 = e(t, s + 620, 380)
+    let g2 = e(t, s + 720, 380)
+    let g3 = e(t, s + 820, 380)
+    stat_card(mut v, mut stage, "ot_s0", 790.0, 160.0, "32", L("релиза", "releases"), BLUE, g0)
+    stat_card(mut v, mut stage, "ot_s1", 992.0, 160.0, "325", L("тестов", "tests"), TEAL, g1)
+    stat_card(mut v, mut stage, "ot_s2", 790.0, 268.0, "8", L("крейтов", "crates"), AMBER, g2)
+    stat_card(mut v, mut stage, "ot_s3", 992.0, 268.0, "4", L("языка UI", "UI languages"), PINK, g3)
+}
+
+priv fn stat_card(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, x: f32, y: f32, num: str, label: str, c: ui.Color, alpha: f32) {
+    if alpha <= 0.005 { return }
+    let dy = (1.0 - alpha) * 14.0
+    box(mut v, "${key}_p", x, y + dy, 190.0, 94.0, 16.0, PANEL, c, 0.45, alpha)
+    let _ = bloodshot.draw_panel_spec(mut v, "${key}_bar", rr(x + 1.0, y + dy + 16.0, 3.0, 62.0), bloodshot.PanelSpec { radius: 1.5, fill: bloodshot.with_alpha(c, 0.95 * alpha) })
+    txt(mut v, mut stage, "${key}_n", num, x + 20.0, y + dy + 14.0, 36.0, ui.FACE_BOLD, INK, alpha, 0.0)
+    txt(mut v, mut stage, "${key}_l", label, x + 20.0, y + dy + 62.0, 12.0, ui.FACE_MONO, MUTED, 0.88 * alpha, 0.0)
+}
+
+@derive(Copy)
+priv struct Rig { seed: u8 }
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let _ = r.seed
+        let t = sample.t_ns
+        v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            let _ = bloodshot.draw_panel_spec(mut v, "bg", rr(0.0, 0.0, W, H), bloodshot.PanelSpec { fill: BG })
+            if t < bloodshot.ms(T_HOOK) { draw_hook(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_MASTER) { draw_master(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_SCADA) { draw_scada(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_COMM) { draw_comm(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_DATA) { draw_data(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_INTEG) { draw_integ(mut v, mut stage, t) }
+            else if t < bloodshot.ms(T_PLAT) { draw_platform(mut v, mut stage, t) }
+            else { draw_outro(mut v, mut stage, t) }
+            progress(mut v, t)
+        }
+    }
+}
+
+priv fn img_path(slot: u32) -> str {
+    if EN {
+        if slot == 1u32 { "target/mbscada_explainer/en_tables_card.png" }
+        else if slot == 2u32 { "target/mbscada_explainer/en_schema_card.png" }
+        else if slot == 3u32 { "target/mbscada_explainer/en_slave_card.png" }
+        else if slot == 4u32 { "target/mbscada_explainer/en_map_mode_card.png" }
+        else { "target/mbscada_explainer/en_rules_batch_card.png" }
+    } else {
+        if slot == 1u32 { "target/mbscada_explainer/ru_tables_card.png" }
+        else if slot == 2u32 { "target/mbscada_explainer/ru_schema_card.png" }
+        else if slot == 3u32 { "target/mbscada_explainer/ru_slave_card.png" }
+        else if slot == 4u32 { "target/mbscada_explainer/ru_map_mode_card.png" }
+        else { "target/mbscada_explainer/ru_rules_batch_card.png" }
+    }
+}
+
+priv fn build_scene() -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Hook")
+    seq.seek(bloodshot.ms(T_HOOK))
+    let _ = seq.beat("Master")
+    seq.seek(bloodshot.ms(T_MASTER))
+    let _ = seq.beat("SCADA")
+    seq.seek(bloodshot.ms(T_SCADA))
+    let _ = seq.beat("Commissioning")
+    seq.seek(bloodshot.ms(T_COMM))
+    let _ = seq.beat("Data")
+    seq.seek(bloodshot.ms(T_DATA))
+    let _ = seq.beat("Integrations")
+    seq.seek(bloodshot.ms(T_INTEG))
+    let _ = seq.beat("Platform")
+    seq.seek(bloodshot.ms(T_PLAT))
+    let _ = seq.beat("Outro")
+    seq.seek(bloodshot.ms(T_END))
+    let _ = seq.beat("End")
+    bloodshot.Scene<Rig> {
+        title: if EN { "mbSCADA — the whole project" } else { "mbSCADA — весь проект" }
+        duration_ns: bloodshot.ms(T_END)
+        rig: Rig { seed: 1u8 }
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(1280u32)
+            height_px: bloodshot.EvenPx(720u32)
+            fps: bloodshot.Fps(20u32)
+            scale: bloodshot.BackingScale.OneX
+            shutter_samples: bloodshot.SubSamples(1u8)
+            shutter_deg: bloodshot.ShutterDeg(0u16)
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        auto_glide: true
+        audio: []
+        cuts: [
+            bloodshot.ms(T_HOOK), bloodshot.ms(T_MASTER), bloodshot.ms(T_SCADA), bloodshot.ms(T_COMM),
+            bloodshot.ms(T_DATA), bloodshot.ms(T_INTEG), bloodshot.ms(T_PLAT)
+        ]
+        images: [
+            bloodshot.ImageSpec { slot: 1u32, path: img_path(1u32) },
+            bloodshot.ImageSpec { slot: 2u32, path: img_path(2u32) },
+            bloodshot.ImageSpec { slot: 3u32, path: img_path(3u32) },
+            bloodshot.ImageSpec { slot: 4u32, path: img_path(4u32) },
+            bloodshot.ImageSpec { slot: 5u32, path: img_path(5u32) },
+        ]
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        match params.finish()? {
+            .Some(opts) => bloodshot.run_scene_cli(build_scene()?, opts)
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("mbSCADA full: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}
