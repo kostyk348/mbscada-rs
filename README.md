@@ -389,7 +389,6 @@ Issues and PRs welcome. The engine is test-first: `crates/mb-engine`, `crates/mb
 
 <img src="assets/mascot.png" alt="mbSCADA mascot" width="120">
 
-<p align="center"><img src="docs/banner.svg" alt="mbSCADA" width="100%"></p>
 
 **mbSCADA** — Modbus Poll for people who also want SCADA.
 
