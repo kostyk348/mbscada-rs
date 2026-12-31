@@ -20,19 +20,22 @@ html[data-theme="luna"] {
   --panel: #f4f1e6;
   --panel2: #efece0;
   --head-bg: #e3e0d2;
-  /* светлый конец градиента затемнён: белый текст ≥4.5:1 (WCAG AA) */
-  --topbar-bg: linear-gradient(180deg, #0b58c8 0%, #1f6fcc 100%);
+  --topbar-bg: linear-gradient(180deg, #0b58c8 0%, #3e8fe0 100%);
 
   --field-bg: #ffffff;
   --row-bg: #ffffff;
   --hover-bg: #e2eaf8;
   --line: rgba(80, 92, 112, 0.30);
-  --line-strong: rgba(50, 62, 86, 0.50);
+  /* Границы полей/панелей — нес-текстовые индикаторы: WCAG 1.4.11 ≥ 3:1
+     к смежному фону. rgba(50,62,86,.50) давал 2.57:1; 0.65 даёт ~3.7:1. */
+  --line-strong: rgba(50, 62, 86, 0.65);
   --row-line: rgba(0, 0, 0, 0.09);
 
   --text: #1a1a1a;
   --muted: #4f4d40;
-  --faint: #6b6959;
+  /* WCAG 1.4.3: текст ≥ 4.5:1 на панелях (было #82806f = 3.53:1 на #f4f1e6,
+     3.99:1 на белых строках). */
+  --faint: #6b695a;
 
   --accent: #316ac5;
   --accent-hover: #4282d6;
@@ -43,14 +46,20 @@ html[data-theme="luna"] {
 
   --ok: #0f7b0f;
   --ok-fill: #0f7b0f;
-  --warn: #8f5a00;
-  --warn-fg: #ffffff;
+  --warn: #ffb900;
+  --warn-fg: #241a00;
+  /* WCAG 1.4.3/1.4.11: #ffb900 как текст/граница на светлой панели давал
+     1.52:1. Отдельные токены: текст (≥4.5:1, #7d6200 = 5.2:1) и
+     границы/индикаторы (≥3:1, #a67900 = 3.5:1); --warn остаётся заливкой
+     (.sev-hi) с тёмным --warn-fg. */
+  --warn-text: #7d6200;
+  --warn-border: #a67900;
   --crit: #c50f1f;
   --crit-fill: #c50f1f;
-  --info: #005a9e;
-  --info-fill: #005a9e;
+  --info: #0078d4;
+  --info-fill: #0078d4;
 
-  --focus: #1f4f9c;
+  --focus: #7ba7dd;
 
   /* XP: без скруглений и с Tahoma */
   --r-lg: 0px;

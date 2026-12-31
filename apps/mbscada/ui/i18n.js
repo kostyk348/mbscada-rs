@@ -83,7 +83,12 @@
   window.applyLangStatic = function () {
     document.querySelectorAll("[data-i]").forEach((el) => { el.textContent = t(el.dataset.i); });
     document.querySelectorAll("[data-ip]").forEach((el) => { el.placeholder = t(el.dataset.ip); });
-    document.querySelectorAll("[data-it]").forEach((el) => { el.title = t(el.dataset.it); });
+    document.querySelectorAll("[data-it]").forEach((el) => {
+      const txt = t(el.dataset.it);
+      el.title = txt;
+      // S12: иконочные кнопки без видимого текста получают aria-label.
+      if (!el.textContent.trim()) el.setAttribute("aria-label", txt);
+    });
     document.documentElement.lang = window.i18nLang();
   };
 })();
