@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="mbSCADA">
+<title>mbSCADA</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070b10"/><stop offset="1" stop-color="#0b1520"/></linearGradient>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0 L0 0 0 40" fill="none" stroke="#1c2a38" stroke-width="1" opacity="0.45"/></pattern>
+<linearGradient id="fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff8a1f" stop-opacity="0.85"/><stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/></linearGradient>
+<clipPath id="bannerclip"><rect width="1280" height="320" rx="16"/></clipPath>
+</defs>
+<g clip-path="url(#bannerclip)">
+<rect width="1280" height="320" fill="url(#bg)"/>
+<rect width="1280" height="320" fill="url(#grid)"/>
+<rect x="0" y="0" width="6" height="320" fill="#ff8a1f"/>
+<rect x="6" y="316" width="1274" height="2" fill="url(#fade)"/>
+<rect x="1112" y="88" width="112" height="112" rx="26" fill="#0d141c" stroke="#1c2a38" stroke-width="1.5"/>
+<g transform="translate(1128 104) scale(1.5)"><defs><linearGradient id="mbbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121e2a"/><stop offset="1" stop-color="#070b10"/></linearGradient><radialGradient id="mbgl" cx="0.5" cy="0.42" r="0.6"><stop offset="0" stop-color="#ffb347" stop-opacity="0.26"/><stop offset="1" stop-color="#ffb347" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#mbbg)"/><rect width="64" height="64" rx="14" fill="url(#mbgl)"/><path d="M7 12 Q7 7 12 7 H52 Q57 7 57 12" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.2"/><g fill="none" stroke="#ffb347" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 52 V28 Q14 20 22 20 H34 Q42 20 42 28 V52 Z"/><path d="M14 40 H42" opacity="0.6"/><path d="M16 40 V52 H40 V40 Z" fill="#ffb347" fill-opacity="0.22" stroke="none"/><path d="M10 52 H46"/><circle cx="50" cy="19" r="7"/><path d="M50 19 L54 14"/><path d="M46 32 Q52 28 58 32 M46 40 Q52 36 58 40" opacity="0.7"/><circle cx="50" cy="19" r="2" fill="#ffb347" stroke="none"/></g></g>
+<text x="64" y="66" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" letter-spacing="3" fill="#7d92a3">BLOOD · ZERO DEPS · AGENT TOOLBOX</text>
+<text x="64" y="158" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="56" font-weight="700" fill="#e8f1f2">mbSCADA</text>
+<text x="64" y="206" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" fill="#7d92a3">Modbus Poll, reimagined — in pure Rust</text>
+<rect x="64" y="240" width="62" height="30" rx="15" fill="#0d141c" stroke="#ff8a1f" stroke-width="1.5"/>
+<text x="78" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff8a1f">rust</text>
+<rect x="138" y="240" width="78" height="30" rx="15" fill="#0d141c" stroke="#ff8a1f" stroke-width="1.5"/>
+<text x="152" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff8a1f">modbus</text>
+<rect x="228" y="240" width="70" height="30" rx="15" fill="#0d141c" stroke="#ff8a1f" stroke-width="1.5"/>
+<text x="242" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff8a1f">scada</text>
+<rect x="310" y="240" width="70" height="30" rx="15" fill="#0d141c" stroke="#ff8a1f" stroke-width="1.5"/>
+<text x="324" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff8a1f">tauri</text>
+<text x="1216" y="292" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#7d92a3">v0.9.1</text>
+</g>
+</svg>

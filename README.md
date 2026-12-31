@@ -2,6 +2,8 @@
 
 <img src="assets/mascot.png" alt="mbSCADA icon — mascot girl with orange visor and headset, mbscada-rs badge" width="180">
 
+<p align="center"><img src="docs/banner.svg" alt="mbSCADA" width="100%"></p>
+
 # 📡 mbSCADA
 
 ### Modbus Poll, reimagined — in pure Rust.
@@ -11,17 +13,17 @@ Poll Modbus/TCP & RTU devices into live value tables, import real Modbus Poll `.
 style any row from a 32-branch rule tree and build mimic diagrams —
 all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
-[![Release](https://img.shields.io/github/v/release/kostyk348/mbscada-rs)](https://github.com/kostyk348/mbscada-rs/releases/latest)
-[![CI](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-225%20passing-22c55e)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
-[![License: MITPA-1.3](https://img.shields.io/badge/license-MITPA--1.3-red.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust&logoColor=black)](https://rustup.rs/)
-[![Tauri](https://img.shields.io/badge/Tauri‑2-FFC131?logo=tauri&logoColor=black)](https://v2.tauri.app/)
-[![Byte‑exact .mbp](https://img.shields.io/badge/.mbp-byte%E2%80%91exact%20round‑trip-0ea5e9)](#-modbus-poll-compatibility)
-[![ASCII](https://img.shields.io/badge/modbus‑TCP·RTU·ASCII-success)](#%EF%B8%8F-feature-tour)
-[![Listed on Remade](https://remade.wiki/badges/listed-on-remade.svg)](https://remade.wiki/projects/mbscada/)
-[![I did my own Modbus Poll](https://idmo.app/badge/mbscada)](https://idmo.app/p/mbscada)
-[![Compatible with .mbmap](https://img.shields.io/badge/compatible-.mbmap-0A7EA4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1ydWxlPSJldmVub2RkIj4KICA8dGl0bGU+bWJtYXA8L3RpdGxlPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTAuNTUpIj4KICAgIDxyZWN0IHg9IjEuNDUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjUuOTUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjEwLjQ1IiB5PSI1LjMiIHdpZHRoPSIyLjYiIGhlaWdodD0iMi42IiByeD0iMC41Ii8+CiAgICA8cGF0aCBkPSJNMS41NSAxOS4zVjEyLjQ1QTMuNDUgMy40NSAwIDAgMSA3LjI1IDkuODM1QTMuNDUgMy40NSAwIDAgMSAxMi45NSAxMi40NVYxOS4zYTAuNSAwLjUgMCAwIDEtMC41IDAuNUgxMS4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDguNDUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVINi41NWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDMuOTUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVIMi4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVaIi8+CiAgICA8cGF0aCBkPSJNMTUuMDUgNS44YTAuNSAwLjUgMCAwIDEgMC41LTAuNUgxNi45NWEwLjUgMC41IDAgMCAxIDAuNSAwLjVWOUgxOUEzLjQ1IDMuNDUgMCAwIDEgMjIuNDUgMTIuNDVWMTYuMzVBMy40NSAzLjQ1IDAgMCAxIDE5IDE5LjhIMTUuNTVhMC41IDAuNSAwIDAgMS0wLjUtMC41Wk0xNy40NSAxMS40VjE3LjRIMTlBMS4wNSAxLjA1IDAgMCAwIDIwLjA1IDE2LjM1VjEyLjQ1QTEuMDUgMS4wNSAwIDAgMCAxOSAxMS40WiIvPgogIDwvZz4KPC9zdmc+Cg==)](https://github.com/nobrega8/mbmap-library)
+
+[![version](docs/badge-version.svg)](https://github.com/kostyk348/mbscada-rs/releases/latest)
+[![tests](docs/badge-tests.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
+[![license](docs/badge-license.svg)](LICENSE)
+[![rust](docs/badge-rust.svg)](https://rustup.rs/)
+[![tauri](docs/badge-tauri.svg)](https://v2.tauri.app/)
+[![modbus](docs/badge-modbus.svg)](#%EF%B8%8F-feature-tour)
+[![mbp](docs/badge-mbp.svg)](#-modbus-poll-compatibility)
+[![mbmap](docs/badge-mbmap.svg)](#-modbus-poll-compatibility)
+[![listed on remade](docs/badge-remade.svg)](https://remade.wiki/projects/mbscada/)
+[![i did my own](docs/badge-idmo.svg)](https://idmo.app/p/mbscada)
 
 **English** · [Русский](README.ru.md)
 **🌐 Project site:** [kostyk348.github.io/mbscada-rs](https://kostyk348.github.io/mbscada-rs/)
@@ -383,6 +385,8 @@ Issues and PRs welcome. The engine is test-first: `crates/mb-engine`, `crates/mb
 <div align="center">
 
 <img src="assets/mascot.png" alt="mbSCADA mascot" width="120">
+
+<p align="center"><img src="docs/banner.svg" alt="mbSCADA" width="100%"></p>
 
 **mbSCADA** — Modbus Poll for people who also want SCADA.
 
