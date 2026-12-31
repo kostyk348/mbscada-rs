@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.svg" width="72" height="72" alt="mbSCADA icon">
+
 <img src="assets/mascot.png" alt="mbSCADA icon — mascot girl with orange visor and headset, mbscada-rs badge" width="180">
 
 <p align="center"><img src="docs/banner.svg" alt="mbSCADA" width="100%"></p>
@@ -14,6 +16,7 @@ style any row from a 32-branch rule tree and build mimic diagrams —
 all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 
+[![CI](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
 [![version](docs/badge-version.svg)](https://github.com/kostyk348/mbscada-rs/releases/latest)
 [![tests](docs/badge-tests.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
 [![license](docs/badge-license.svg)](LICENSE)
