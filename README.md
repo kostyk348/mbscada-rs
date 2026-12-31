@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="docs/icon.svg" width="72" height="72" alt="mbSCADA icon">
-
 <img src="assets/mascot.png" alt="mbSCADA icon — mascot girl with orange visor and headset, mbscada-rs badge" width="180">
 
 <p align="center"><img src="docs/banner.svg" alt="mbSCADA" width="100%"></p>
@@ -14,7 +12,6 @@
 Poll Modbus/TCP & RTU devices into live value tables, import real Modbus Poll `.mbp/.mbw` files byte-exactly,
 style any row from a 32-branch rule tree and build mimic diagrams —
 all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
-
 
 [![CI](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kostyk348/mbscada-rs/actions/workflows/ci.yml)
 [![version](docs/badge-version.svg)](https://github.com/kostyk348/mbscada-rs/releases/latest)
@@ -30,7 +27,6 @@ all in a ~6 MB single executable. No Modbus Poll sources were read, ever.
 
 **English** · [Русский](README.ru.md)
 **🌐 Project site:** [kostyk348.github.io/mbscada-rs](https://kostyk348.github.io/mbscada-rs/)
-
 
 <img src="docs/img/app-en.png" alt="mbSCADA — live poll tables with quality badges, per-row sparklines and the alarm side panel" width="100%">
 
@@ -178,7 +174,6 @@ mb-opc --project my-plant.json --listen 0.0.0.0:4840
 - CLI: `--listen` takes `host:port`, a bare port (`4840` = 0.0.0.0) or a bare host; a busy port is a clean error before the engine starts, not a crash inside the server.
 - Security policy: `None`/anonymous — keep it on a trusted network.
 - Ships as a standalone binary (`mb-opc-*` in every release) — next to the app or headless on a gateway.
-
 
 ### 🔌 MCP evidence server (`mb-mcp`, v1.27.0)
 
@@ -388,7 +383,6 @@ Issues and PRs welcome. The engine is test-first: `crates/mb-engine`, `crates/mb
 <div align="center">
 
 <img src="assets/mascot.png" alt="mbSCADA mascot" width="120">
-
 
 **mbSCADA** — Modbus Poll for people who also want SCADA.
 
